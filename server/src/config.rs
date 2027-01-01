@@ -9,6 +9,16 @@ pub enum Signup {
     Open,
 }
 
+impl Signup {
+    /// May `provider:subject` have an account?
+    pub fn takes(&self, who: &str) -> bool {
+        match self {
+            Signup::Open => true,
+            Signup::Closed(list) => list.contains(who),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Config {
     pub database_url: String,
@@ -18,6 +28,8 @@ pub struct Config {
     /// Telegram repeats it in every call of the webhook
     pub webhook_secret: String,
     pub signup: Signup,
+    /// https://api.telegram.org, or a stand-in under test
+    pub telegram_api: String,
     pub web_dir: String,
     /// originals and their copies
     pub data_dir: std::path::PathBuf,
@@ -50,6 +62,7 @@ impl Config {
             bot_token: need("BOT_TOKEN")?,
             webhook_secret,
             signup: signup(&var("SIGNUP"), &var("SIGNUP_ALLOW"))?,
+            telegram_api: std::env::var("TELEGRAM_API").unwrap_or_else(|_| "https://api.telegram.org".into()),
             web_dir: std::env::var("WEB_DIR").unwrap_or_else(|_| "../web/dist".into()),
             data_dir: need("DATA_DIR")?.into(),
             port: std::env::var("PORT").ok().map(|p| p.parse()).transpose()?.unwrap_or(8080),

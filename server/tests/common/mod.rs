@@ -19,7 +19,10 @@ pub fn launch(id: i64) -> String {
     url::form_urlencoded::Serializer::new(String::new()).append_pair("auth_date", &at).append_pair("user", &user).append_pair("hash", &hash).finish()
 }
 pub fn site_at(db: &PgPool, mode: &str, allow: &str, data: std::path::PathBuf) -> Router {
-    router(App { db: db.clone(), cfg: Arc::new(Config { database_url: String::new(), public_url: "https://c41.test".into(), bot_token: TOKEN.into(), webhook_secret: SECRET.into(), signup: signup(mode, allow).unwrap(), web_dir: "/nowhere".into(), data_dir: data, port: 0 }), hands: Arc::new(tokio::sync::Semaphore::new(1)) })
+    router(app_at(db, mode, allow, data))
+}
+pub fn app_at(db: &PgPool, mode: &str, allow: &str, data: std::path::PathBuf) -> App {
+    App::new(db.clone(), Arc::new(Config { database_url: String::new(), public_url: "https://c41.test".into(), bot_token: TOKEN.into(), webhook_secret: SECRET.into(), signup: signup(mode, allow).unwrap(), web_dir: "../web/public".into(), data_dir: data, port: 0, telegram_api: std::env::var("TELEGRAM_TEST").unwrap_or_default() }))
 }
 pub async fn sign_in(s: &Router, id: i64) -> Response<Body> {
     let body = serde_json::json!({ "data": launch(id) }).to_string();

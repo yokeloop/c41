@@ -1,6 +1,7 @@
 :root {
   color-scheme: dark;
   --bg: #000; --fg: #ececec; --dim: #a3a3a3; --line: #3a3a3a; --hair: #262626; --acc: #e8b04b; --on-acc: #141414;
+  --panel: #000; --raised: #222; --faint: #8a8a8a; --group: #9db4ff; --pick: #5fbf7a; --rej: #e07a72; --star: #e8b04b; --r6: 6px; --r10: 10px; --r14: 14px;
   --font: "Inter Variable", system-ui, sans-serif; --mono: "Space Mono", monospace;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -22,3 +23,33 @@ footer { position: sticky; bottom: 0; background: var(--bg); border-top: 1px sol
 .text { min-height: 48px; padding: 0 8px; border: 0; background: none; color: var(--dim); } .link { padding: 12px 0; border: 0; background: none; color: var(--acc); }
 .btn { gap: 10px; display: flex; align-items: center; justify-content: center; min-height: 52px; padding: 0 20px; border-radius: 12px; border: 1px solid var(--line); background: none; font-weight: 600; }
 .btn.main { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
+.caps { font-size: 12px; color: var(--dim); } .muted { color: var(--dim); } .small { font-size: 13px; }
+input { font: inherit; color: inherit; }
+/* what lies over a picture: see-through, so the picture stays whole under it */
+.glass { background: rgba(0, 0, 0, .5); border: 1px solid rgba(255, 255, 255, .14); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+
+/* a control under the finger: only it and the photo stay. Opacity alone
+   changes, and what is gone is not painted over the moving picture either. */
+.ed :is(.ptop, .ptabs, .phead, .pbody > *, .over, .strip:not(.ruler > .strip), .cropend, .turns > *, .amount > *, .left, .bar, .verdict, .foot, .head, .sect > *, .right > *) { transition: opacity .16s, visibility .16s; }
+.phone.sliding :is(.ptop, .ptabs, .phead:not(:has(.live)), .pbody > :not(.live), .over, .note, .strip:not(.ruler > .strip), .cropend, .turns > :not(:has(.live)), .amount > :not(.live)) { opacity: 0; visibility: hidden; }
+.phone.sliding .panel { border-color: transparent; }
+.wide.sliding :is(.left, .bar, .verdict, .strip:not(.ruler > .strip), .note, .foot, .head, .sect > :not(.live), .right > :not(.scroll, .amount, :first-child), .amount > :not(.live)) { opacity: .12; }
+.wide.sliding .over { opacity: 0; }
+.sliding .live .label { color: var(--fg); }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+.num { font-variant-numeric: tabular-nums; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(31%, 150px), 1fr)); gap: 6px 4px; padding: 4px; }
+.cell { display: block; position: relative; aspect-ratio: 4 / 5; background: var(--hair); overflow: hidden; }
+.cell img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.edge { display: flex; justify-content: space-between; align-items: center; height: 20px; padding: 3px 2px 0; font-size: 12px; color: var(--dim); }
+/* a photo that is not developed yet: turned over, under the orange of the film */
+.neg { isolation: isolate; } .neg img { filter: invert(1) contrast(.8) brightness(1.05); }
+.neg::after { content: ""; position: absolute; inset: 0; background: #d9792f; mix-blend-mode: multiply; }
+.tabs { display: flex; gap: 8px; padding: 4px 16px 12px; overflow-x: auto; scrollbar-width: none; }
+.tabs > * { flex: 1 0 auto; min-height: 44px; padding: 0 16px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 10px; font-size: 15px; background: none; }
+.tabs .on { border-color: var(--acc); color: var(--acc); }
+.item { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 58px; padding: 0 16px; border: 0; border-top: 1px solid var(--hair); background: none; text-align: left; font-size: 16px; }
+.item > :nth-last-child(2) { flex: 1; } .item small { font-size: 14px; color: var(--dim); } .item svg { color: var(--acc); } .item:disabled { opacity: .5; }
+.toast { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60; max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 12px; background: #222; border: 1px solid var(--line); font-size: 15px; text-align: center; }

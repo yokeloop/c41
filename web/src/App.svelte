@@ -1,10 +1,13 @@
 <script lang="ts">
-  import Mark from "./Mark.svelte";
+  import About from "./About.svelte";
+  import Account from "./Account.svelte";
   import NewRoll from "./NewRoll.svelte";
   import Roll from "./Roll.svelte";
   import Rolls from "./Rolls.svelte";
-  import { route } from "./route.svelte";
-  import { inTelegram, launchData } from "./telegram";
+  import SignIn from "./SignIn.svelte";
+  import Version from "./Version.svelte";
+  import { go, route } from "./route.svelte";
+  import { launchData } from "./telegram";
 
   type Me = { id: string; name: string };
   let me = $state<Me | null>(null);
@@ -34,35 +37,20 @@
       waiting = false;
     }
   }
-  async function leave() {
-    const r = await fetch("/api/auth/out", { method: "POST" }).catch(() => null);
-    if (r?.ok) me = null;
+  function gone() {
+    me = null;
+    go("/", true);
   }
   enter();
 </script>
 
 {#if me}
   {#if path[1] === "new"}<NewRoll />
+  {:else if path[1] === "account"}<Account {gone} />
+  {:else if path[1] === "about"}<About />
+  {:else if path[1] === "r" && path[2] && path[3] === "v"}<Version id={path[2]} n={Number(path[4])} />
   {:else if path[1] === "r" && path[2]}{#key path[2]}<Roll id={path[2]} photo={path[3] ?? ""} />{/key}
-  {:else}<Rolls {leave} />{/if}
+  {:else}<Rolls />{/if}
 {:else if !waiting}
-  <main class="door">
-    <div class="say">
-      <Mark size={104} />
-      <h1>Load a roll.<br />Edit it. Develop it.</h1>
-      <p>Photos from your phone or a small camera, edited like film and saved back where you need them.</p>
-    </div>
-    <div class="do">
-      {#if error}<p role="alert" class="error">{error}</p>{/if}
-      {#if inTelegram}<button class="btn main" onclick={enter}>Try again</button>
-      {:else}<a class="btn main" href="https://t.me/c41app">Open in Telegram</a>{/if}
-    </div>
-  </main>
+  {#if path[1] === "about"}<About />{:else}<SignIn {error} {enter} />{/if}
 {/if}
-
-<style>
-  p { color: var(--dim); }
-  .door { min-height: 100dvh; max-width: 480px; margin: 0 auto; padding: 24px 24px calc(28px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; }
-  .say { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 20px; } .say h1 { font-size: 34px; } .say p { font-size: 17px; }
-  .do { display: flex; flex-direction: column; gap: 12px; } .error { color: var(--fg); }
-</style>

@@ -62,7 +62,7 @@ pub fn answer(update: &Value, allowed: bool, public_url: &str) -> Option<Value> 
     let chat = m["chat"]["id"].as_i64()?;
     Some(if allowed {
         json!({
-            "method": "sendMessage", "chat_id": chat, "text": "Your rolls are in the app.",
+            "method": "sendMessage", "chat_id": chat, "text": "Your rolls are in the app. Photos sent here as files go into a new roll.",
             "reply_markup": { "inline_keyboard": [[{ "text": "Open c41", "web_app": { "url": public_url } }]] },
         })
     } else {
@@ -71,19 +71,20 @@ pub fn answer(update: &Value, allowed: bool, public_url: &str) -> Option<Value> 
 }
 
 /// Tells Telegram where the bot lives: the webhook and the Open button beside the text field.
-pub async fn register(token: &str, public_url: &str, secret: &str) -> anyhow::Result<()> {
+pub async fn register(api: &str, token: &str, public_url: &str, secret: &str) -> anyhow::Result<String> {
     let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build()?;
     for (method, body) in [
-        ("setWebhook", json!({ "url": format!("{public_url}/bot/webhook"), "secret_token": secret, "allowed_updates": ["message"] })),
+        ("setWebhook", json!({ "url": format!("{public_url}/bot/webhook"), "secret_token": secret, "allowed_updates": ["message", "callback_query"] })),
         ("setChatMenuButton", json!({ "menu_button": { "type": "web_app", "text": "Open", "web_app": { "url": public_url } } })),
         ("setMyCommands", json!({ "commands": [{ "command": "start", "description": "Open c41" }] })),
         ("setMyShortDescription", json!({ "short_description": "Edit photos like film" })),
     ] {
         // the address holds the key: an error must not carry it into the log
-        let r: Value = http.post(format!("https://api.telegram.org/bot{token}/{method}")).json(&body).send().await.map_err(|e| e.without_url())?.json().await.map_err(|e| e.without_url())?;
+        let r: Value = http.post(format!("{api}/bot{token}/{method}")).json(&body).send().await.map_err(|e| e.without_url())?.json().await.map_err(|e| e.without_url())?;
         anyhow::ensure!(r["ok"] == true, "{method}: {}", r["description"]);
     }
-    Ok(())
+    let me: Value = http.get(format!("{api}/bot{token}/getMe")).send().await.map_err(|e| e.without_url())?.json().await.map_err(|e| e.without_url())?;
+    Ok(me["result"]["username"].as_str().unwrap_or("c41app").to_string())
 }
 
 #[cfg(test)]

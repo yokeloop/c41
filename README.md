@@ -2,12 +2,14 @@
 
 Edit photos like film, in the browser. Load a roll of JPEGs from a phone or a small camera, edit them, develop the whole roll at once, take the finished photos to the phone, the computer or Telegram. Free, made for no profit.
 
-State: people sign in through Telegram (the Mini App of [@c41app](https://t.me/c41app)), load photos into rolls and choose which ones stay. The editor and developing come next.
+Open [@c41app](https://t.me/c41app) in Telegram or the page in a browser, load photos into a roll, leave out what you do not need, edit the rest with sliders, films and presets, and press **Develop**: the server makes finished JPEGs, full size, and the roll has a version 1. Edit on and develop again: only what has changed is made anew, version 1 stays. Take the photos one by one, as an archive or into the chat with the bot. Photos sent to the bot as files (up to 20 MB each) go into a new roll.
 
 | Part | Where |
 |---|---|
-| Server: accounts, API, the bot | `server/`, Rust (axum, sqlx), Postgres |
-| Page | `web/`, Svelte 5 |
+| Server: accounts, rolls, developing, the bot | `server/`, Rust (axum, sqlx, rayon), Postgres |
+| Page with the editor | `web/`, Svelte 5, WebGL2 |
+| The engine, twice | `web/src/ed/gl` draws the edit under the finger, `server/src/engine.rs` makes the finished photo; on the same copy they differ by about one level of 255, which is JPEG's own noise |
+| Films | `web/public/films`, 103 tables, a licence in each folder |
 | Deploy | `docker-compose.yml`: the app, its own Postgres and hourly dumps; variables in `.env.example`. Photos and dumps lie in `DATA_DIR`: copy that folder to another machine |
 
 ```sh
@@ -19,4 +21,4 @@ Sign-up is closed unless `SIGNUP=open`; `SIGNUP_ALLOW` lists who may make an acc
 
 ## Licence
 
-The code is free software under the [GNU Affero General Public License, version 3](LICENSE): take it, change it, run it; whoever runs a changed c41 as a site opens the changes too. Film tables, when they come, keep the licences of their authors in folders of their own.
+The code is free software under the [GNU Affero General Public License, version 3](LICENSE): take it, change it, run it; whoever runs a changed c41 as a site opens the changes too. The film tables are not code and keep the licences of their authors: `web/public/films/open` is CC BY-SA 4.0, `web/public/films/noncommercial` is CC BY-NC-SA 4.0 and may not be used commercially; c41 works without that folder.

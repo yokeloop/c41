@@ -1,3 +1,6 @@
+import type { Edit } from "./ed/edit";
+import type { Frame } from "./ed/types";
+
 export class Refusal extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -16,8 +19,17 @@ export async function call<T = void>(method: string, path: string, body?: unknow
   if (!r.ok && r.status !== 409) throw new Refusal(r.status, data.error ?? "Something broke on our side. Try again.");
   return data as T;
 }
-export interface Photo { id: string; name: string; width: number; height: number; keep: boolean; size: number }
-export interface Roll { id: string; name: string; photos: Photo[] }
-export interface RollLine { id: string; name: string; at: number; photos: number; first: string[] }
-export const src = (id: string, size: "s" | "m") => `/api/photos/${id}/${size}`;
+
+export interface Photo { id: string; name: string; width: number; height: number; keep: boolean; size: number; edit: Edit | null; rev: number; since: string | null }
+export interface Roll { id: string; name: string; photos: Frame[]; version: number; going: number | null; changed: string[]; versions: { n: number; at: number }[] }
+export interface RollLine { id: string; name: string; at: number; photos: number; first: { id: string; rev: number }[]; version: number; going: number | null; changed: number }
+export interface Print { id: string; photo: string; name: string; state: "wait" | "done" | "bad"; width: number; height: number; size: number }
+export interface Version { n: number; done: boolean; at: number | null; prints: Print[] }
+
+export const frameOf = (p: Photo): Frame => ({ id: p.id, name: p.name, w: p.width, h: p.height, keep: p.keep, edit: p.edit, rev: p.rev, since: p.since });
+/** A copy of a photo; with the number of its edit, the photo as the edit leaves it. */
+export const src = (id: string, size: "s" | "m", rev = 0) => (rev ? `/api/photos/${id}/now/${size}?r=${rev}` : `/api/photos/${id}/${size}`);
 export const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+export const day = (at: number) => { const d = new Date(at * 1000); return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" }); };
+export const megabytes = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
+export const wait = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));

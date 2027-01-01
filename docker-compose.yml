@@ -12,6 +12,7 @@ services:
       BOT_TOKEN: ${BOT_TOKEN:?}
       DATA_DIR: /data
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:?}
+      THREADS: ${THREADS:-6}
       SIGNUP: ${SIGNUP:-closed}
       SIGNUP_ALLOW: ${SIGNUP_ALLOW:-}
     depends_on:
@@ -22,7 +23,7 @@ services:
     volumes: ["${DATA_DIR:?}:/data"]
     deploy:
       resources:
-        limits: { memory: "${APP_MEMORY_LIMIT:-1536M}" }
+        limits: { memory: "${APP_MEMORY_LIMIT:-3G}" }
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 30s

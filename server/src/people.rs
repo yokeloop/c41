@@ -26,10 +26,8 @@ pub async fn enter(db: &PgPool, signup: &Signup, provider: &str, subject: &str, 
     if let Some((id, blocked)) = known {
         return Ok(if blocked { Entry::Blocked } else { Entry::In(id) });
     }
-    if let Signup::Closed(list) = signup {
-        if !list.contains(&format!("{provider}:{subject}")) {
-            return Ok(Entry::Closed);
-        }
+    if !signup.takes(&format!("{provider}:{subject}")) {
+        return Ok(Entry::Closed);
     }
     let (id,): (Uuid,) = sqlx::query_as("insert into users (name) values ($1) returning id").bind(name).fetch_one(&mut *tx).await?;
     sqlx::query("insert into identities (provider, subject, user_id) values ($1, $2, $3)").bind(provider).bind(subject).bind(id).execute(&mut *tx).await?;

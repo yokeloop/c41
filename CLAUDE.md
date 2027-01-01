@@ -6,5 +6,6 @@ What it is: `README.md`. Grown out of the editor of grain (`yokeloop/zerno`); gr
 - No secret, no machine name and no address of a server in the repository: it is public. They live in Dokploy.
 - No `ports:` in `docker-compose.yml`. The rules of `svc-*` services apply (`yokeloop/svc-registry`, `docs/conventions.md`).
 - A route that needs a person takes `Visitor`; every query for someone's data is limited by their id and has a test with a second person.
+- The engine exists twice and must stay one: a change in `web/src/ed/gl` or `web/src/ed/edit.ts` goes into `server/src/engine.rs` and `server/src/edit.rs` in the same commit, with `ENGINE` raised. Check both on the same photos: the mean difference stays near 1 of 255.
 - No scripts of others on the page; backgrounds are pure black.
 - Films and presets carry neutral names, no brands; each folder of film tables keeps its own licence.

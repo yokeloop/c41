@@ -1,6 +1,8 @@
 // c41 inside Telegram, as in grain: the launch data comes in the address after #, a few requests go
 // through TelegramWebviewProxy, and no script of anyone else's runs on the page.
-const launch = new URLSearchParams(location.hash.slice(1));
+const launch = new URLSearchParams(location.hash.slice(1) || sessionStorage.getItem("launch") || "");
+// a reload of the page inside Telegram has the address without it
+if (launch.has("tgWebAppData")) sessionStorage.setItem("launch", launch.toString());
 /** Signed by Telegram, checked by the server; empty outside Telegram. */
 export const launchData = launch.get("tgWebAppData") ?? "";
 const proxy = (window as any).TelegramWebviewProxy as { postEvent(name: string, data: string): void } | undefined;
@@ -23,4 +25,9 @@ export function onBack(f: () => void): void {
   if (!inTelegram) return;
   const w = window as any;
   w.Telegram = { ...w.Telegram, WebView: { ...w.Telegram?.WebView, receiveEvent: (name: string) => name === "back_button_pressed" && f() } };
+}
+/** Telegram's own download of a file (Bot API 8.0); an older app opens the address in the browser. */
+export function download(url: string, name: string): void {
+  if (parseFloat(launch.get("tgWebAppVersion") ?? "0") >= 8) tell("web_app_request_file_download", { url, file_name: name });
+  else tell("web_app_open_link", { url });
 }

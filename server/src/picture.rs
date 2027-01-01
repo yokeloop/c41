@@ -1,6 +1,7 @@
 //! A JPEG as it came: what it says about itself, and the two copies the page shows.
 use chrono::NaiveDateTime;
-use image::{DynamicImage, ImageDecoder, ImageReader, codecs::jpeg::JpegEncoder, imageops::FilterType, metadata::Orientation};
+use rayon::prelude::*;
+use image::{DynamicImage, RgbImage, ImageDecoder, ImageReader, codecs::jpeg::JpegEncoder, imageops::FilterType, metadata::Orientation};
 use std::{fs::File, io::{BufReader, BufWriter, Write}, path::Path};
 
 /// Long sides and qualities of the copies.
@@ -33,9 +34,9 @@ fn exif(file: &Path) -> (Orientation, Option<NaiveDateTime>) {
     (turn, at)
 }
 
-/// Reads the whole picture and writes `m.jpg` and `s.jpg` beside it, upright, in the colour space of the original.
-pub fn copies(original: &Path, dir: &Path) -> Result<About, Bad> {
-    let mut r = ImageReader::open(original).map_err(|_| Bad::NotJpeg)?.with_guessed_format().map_err(|_| Bad::NotJpeg)?;
+/// The whole picture, upright and in sRGB, and what it says about itself.
+pub fn read(file: &Path) -> Result<(RgbImage, Option<NaiveDateTime>), Bad> {
+    let mut r = ImageReader::open(file).map_err(|_| Bad::NotJpeg)?.with_guessed_format().map_err(|_| Bad::NotJpeg)?;
     if r.format() != Some(image::ImageFormat::Jpeg) {
         return Err(Bad::NotJpeg);
     }
@@ -46,25 +47,86 @@ pub fn copies(original: &Path, dir: &Path) -> Result<About, Bad> {
         return Err(Bad::TooLarge);
     }
     let icc = d.icc_profile().ok().flatten();
-    let (turn, taken_at) = exif(original);
-    let mut pic = DynamicImage::from_decoder(d).map_err(|_| Bad::NotJpeg)?;
-    for (name, edge, quality) in SIZES {
-        // each copy is made of the one before it: the large picture is read once and let go
-        if pic.width().max(pic.height()) > edge {
-            pic = if name == "m" { pic.resize(edge, edge, FilterType::CatmullRom) } else { pic.resize(edge, edge, FilterType::Lanczos3) };
-        }
-        if name == "m" {
-            pic = DynamicImage::ImageRgb8(pic.into_rgb8());
-            pic.apply_orientation(turn);
-        }
-        let mut out = BufWriter::new(File::create(dir.join(format!("{name}.jpg"))).map_err(|_| Bad::NotJpeg)?);
-        let mut e = JpegEncoder::new_with_quality(&mut out, quality);
-        if let Some(p) = &icc {
-            let _ = image::ImageEncoder::set_icc_profile(&mut e, p.clone());
-        }
-        e.encode_image(&pic).map_err(|_| Bad::NotJpeg)?;
-        out.flush().map_err(|_| Bad::NotJpeg)?;
+    let (turn, taken_at) = exif(file);
+    let mut pic = DynamicImage::from_decoder(d).map_err(|_| Bad::NotJpeg)?.into_rgb8();
+    if let Some(p) = icc {
+        to_srgb(&mut pic, &p);
     }
-    let lies = matches!(turn, Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH);
-    Ok(if lies { About { width: h, height: w, taken_at } } else { About { width: w, height: h, taken_at } })
+    let mut pic = DynamicImage::ImageRgb8(pic);
+    pic.apply_orientation(turn);
+    Ok((pic.into_rgb8(), taken_at))
+}
+
+/// Phones write Display P3; the editor and everybody's screen mean sRGB. A profile nobody can read is left alone.
+fn to_srgb(pic: &mut RgbImage, icc: &[u8]) {
+    use moxcms::{ColorProfile, Layout, TransformOptions};
+    let Ok(from) = ColorProfile::new_from_slice(icc) else { return };
+    let Ok(t) = from.create_transform_8bit(Layout::Rgb, &ColorProfile::new_srgb(), Layout::Rgb, TransformOptions::default()) else { return };
+    let row = pic.width() as usize * 3;
+    pic.par_chunks_mut(row).for_each(|r| {
+        let was = r.to_vec();
+        let _ = t.transform(&was, r);
+    });
+}
+
+pub fn write(pic: &RgbImage, file: &Path, quality: u8, exif: Option<Vec<u8>>) -> std::io::Result<()> {
+    let mut out = BufWriter::new(File::create(file)?);
+    let mut e = JpegEncoder::new_with_quality(&mut out, quality);
+    if let Some(x) = exif {
+        let _ = image::ImageEncoder::set_exif_metadata(&mut e, x);
+    }
+    e.encode_image(pic).map_err(std::io::Error::other)?;
+    out.flush()
+}
+
+pub fn fit(pic: &RgbImage, edge: u32) -> RgbImage {
+    let (w, h) = pic.dimensions();
+    if w.max(h) <= edge {
+        return pic.clone();
+    }
+    let k = edge as f64 / w.max(h) as f64;
+    image::imageops::resize(pic, ((w as f64 * k).round() as u32).max(1), ((h as f64 * k).round() as u32).max(1), FilterType::CatmullRom)
+}
+
+/// The two copies beside a picture: `<stem>m.jpg` and `<stem>s.jpg`.
+pub fn small(pic: &RgbImage, dir: &Path, stem: &str) -> std::io::Result<()> {
+    let mut p = None;
+    for (name, edge, quality) in SIZES {
+        let q = fit(p.as_ref().unwrap_or(pic), edge);
+        write(&q, &dir.join(format!("{stem}{name}.jpg")), quality, None)?;
+        p = Some(q);
+    }
+    Ok(())
+}
+
+/// Looks at an original and writes its copies.
+pub fn copies(original: &Path, dir: &Path) -> Result<About, Bad> {
+    let (pic, taken_at) = read(original)?;
+    small(&pic, dir, "").map_err(|_| Bad::NotJpeg)?;
+    Ok(About { width: pic.width(), height: pic.height(), taken_at })
+}
+
+/// The only thing a finished photo says about itself: when it was taken. No place, no camera.
+pub fn when(at: NaiveDateTime) -> Vec<u8> {
+    let text = at.format("%Y:%m:%d %H:%M:%S\0").to_string();
+    // little endian TIFF: a directory that leads to the Exif directory, and the date there
+    let mut t = b"II*\0\x08\0\0\0\x01\0\x69\x87\x04\0\x01\0\0\0\x1a\0\0\0\0\0\0\0".to_vec();
+    t.extend(b"\x01\0\x03\x90\x02\0\x14\0\0\0\x2c\0\0\0\0\0\0\0");
+    t.extend(text.as_bytes());
+    t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_print_says_when_and_nothing_else() {
+        let f = std::env::temp_dir().join(format!("c41-{}.jpg", uuid::Uuid::new_v4()));
+        let at = NaiveDateTime::parse_from_str("2026-12-31 10:20:30", "%Y-%m-%d %H:%M:%S").unwrap();
+        write(&RgbImage::new(8, 8), &f, 90, Some(when(at))).unwrap();
+        let x = exif::Reader::new().read_from_container(&mut BufReader::new(File::open(&f).unwrap())).unwrap();
+        assert_eq!(x.fields().count(), 1);
+        assert_eq!(read(&f).unwrap().1, Some(at));
+        std::fs::remove_file(f).unwrap();
+    }
 }

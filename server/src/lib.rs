@@ -1,6 +1,10 @@
 pub mod app;
+pub mod bot;
 pub mod config;
+pub mod edit;
+pub mod engine;
 pub mod people;
 pub mod picture;
 pub mod rolls;
+pub mod studio;
 pub mod telegram;

@@ -20,38 +20,42 @@ pub const MAX_FILE: i64 = 50 << 20;
 pub const MAX_PIECE: usize = 4 << 20;
 const MAX_PHOTOS: i64 = 1000;
 
-type Answer<T = Json<Value>> = Result<T, Fail>;
-const NONE: Fail = Fail(StatusCode::NOT_FOUND, "There is nothing here.");
+pub(crate) type Answer<T = Json<Value>> = Result<T, Fail>;
+pub(crate) const NONE: Fail = Fail(StatusCode::NOT_FOUND, "There is nothing here.");
 
 fn bad(m: &'static str) -> Fail {
     Fail(StatusCode::BAD_REQUEST, m)
 }
-fn disk(e: std::io::Error) -> Fail {
+pub(crate) fn disk(e: std::io::Error) -> Fail {
     tracing::error!("disk: {e}");
     Fail(StatusCode::INTERNAL_SERVER_ERROR, "Something broke on our side. Try again.")
 }
 
 impl App {
-    fn photo_dir(&self, id: Uuid) -> PathBuf {
+    pub fn photo_dir(&self, id: Uuid) -> PathBuf {
         self.cfg.data_dir.join("photos").join(&id.simple().to_string()[..2]).join(id.to_string())
     }
-    fn part(&self, id: Uuid) -> PathBuf {
+    pub fn part(&self, id: Uuid) -> PathBuf {
         self.cfg.data_dir.join("parts").join(id.to_string())
     }
 }
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, Clone)]
 pub struct Photo {
-    id: Uuid,
-    name: String,
-    width: i32,
-    height: i32,
-    keep: bool,
-    size: i64,
+    pub id: Uuid,
+    pub name: String,
+    pub width: i32,
+    pub height: i32,
+    pub keep: bool,
+    pub size: i64,
+    pub edit: Option<Value>,
+    pub rev: i32,
+    pub since: Option<chrono::DateTime<chrono::Utc>>,
 }
-const PHOTO: &str = "p.id, p.name, p.width, p.height, p.keep, p.size";
+macro_rules! photo { () => { "p.id, p.name, p.width, p.height, p.keep, p.size, p.edit, p.rev, p.since" } }
+pub(crate) use photo;
 
-fn name_of(s: &str, otherwise: &str) -> String {
+pub(crate) fn name_of(s: &str, otherwise: &str) -> String {
     let n: String = s.chars().filter(|c| !c.is_control()).take(120).collect();
     if n.trim().is_empty() { otherwise.into() } else { n.trim().into() }
 }
@@ -62,12 +66,14 @@ struct Named {
 }
 
 async fn list(State(app): State<App>, v: Visitor) -> Answer {
-    let rows: Vec<(Uuid, String, i64, i64, Vec<Uuid>)> = sqlx::query_as(
-        "select r.id, r.name, extract(epoch from r.created_at)::bigint, count(p.id),
-           coalesce((array_agg(p.id order by p.taken_at nulls last, p.name, p.id) filter (where p.keep))[1:6], '{}')
-         from rolls r left join photos p on p.roll_id = r.id where r.user_id = $1 group by r.id order by r.created_at desc",
-    ).bind(v.id).fetch_all(&app.db).await?;
-    Ok(Json(rows.into_iter().map(|(id, name, at, photos, first)| json!({ "id": id, "name": name, "at": at, "photos": photos, "first": first })).collect()))
+    let rolls: Vec<(Uuid, String, i64)> = sqlx::query_as("select id, name, extract(epoch from created_at)::bigint from rolls where user_id = $1 order by created_at desc").bind(v.id).fetch_all(&app.db).await?;
+    let mut out = vec![];
+    for (id, name, at) in rolls {
+        let s = crate::studio::state(&app, id).await?;
+        let first: Vec<Value> = s.photos.iter().filter(|p| p.keep).take(8).map(|p| json!({ "id": p.id, "rev": p.rev })).collect();
+        out.push(json!({ "id": id, "name": name, "at": at, "photos": s.photos.len(), "first": first, "version": s.version, "going": s.going, "changed": s.changed.len() }));
+    }
+    Ok(Json(out.into()))
 }
 
 async fn create(State(app): State<App>, v: Visitor, Json(n): Json<Named>) -> Answer {
@@ -77,8 +83,9 @@ async fn create(State(app): State<App>, v: Visitor, Json(n): Json<Named>) -> Ans
 
 async fn one(State(app): State<App>, v: Visitor, Path(id): Path<Uuid>) -> Answer {
     let (name,): (String,) = sqlx::query_as("select name from rolls where id = $1 and user_id = $2").bind(id).bind(v.id).fetch_optional(&app.db).await?.ok_or(NONE)?;
-    let photos: Vec<Photo> = sqlx::query_as(&format!("select {PHOTO} from photos p where p.roll_id = $1 order by p.taken_at nulls last, p.name, p.id")).bind(id).fetch_all(&app.db).await?;
-    Ok(Json(json!({ "id": id, "name": name, "photos": photos })))
+    let s = crate::studio::state(&app, id).await?;
+    let versions: Vec<(i32, i64)> = sqlx::query_as("select n, extract(epoch from done_at)::bigint from versions where roll_id = $1 and done_at is not null order by n desc").bind(id).fetch_all(&app.db).await?;
+    Ok(Json(json!({ "id": id, "name": name, "photos": s.photos, "version": s.version, "going": s.going, "changed": s.changed, "versions": versions.iter().map(|(n, at)| json!({ "n": n, "at": at })).collect::<Vec<_>>() })))
 }
 
 async fn rename(State(app): State<App>, v: Visitor, Path(id): Path<Uuid>, Json(n): Json<Named>) -> Answer<StatusCode> {
@@ -120,9 +127,9 @@ async fn begin(State(app): State<App>, v: Visitor, Path(roll): Path<Uuid>, Json(
     }
     let mut tx = app.db.begin().await?;
     // one at a time for a person: the room is counted with every file that is on its way
-    let (room,): (i64,) = sqlx::query_as("select room_bytes from users where id = $1 for update").bind(v.id).fetch_one(&mut *tx).await?;
+    sqlx::query("select 1 from users where id = $1 for update").bind(v.id).execute(&mut *tx).await?;
     sqlx::query("select 1 from rolls where id = $1 and user_id = $2").bind(roll).bind(v.id).fetch_optional(&mut *tx).await?.ok_or(NONE)?;
-    let here: Option<Photo> = sqlx::query_as(&format!("select {PHOTO} from photos p where p.roll_id = $1 and p.key = $2 limit 1")).bind(roll).bind(&f.key).fetch_optional(&mut *tx).await?;
+    let here: Option<Photo> = sqlx::query_as(concat!("select ", photo!(), " from photos p where p.roll_id = $1 and p.key = $2 limit 1")).bind(roll).bind(&f.key).fetch_optional(&mut *tx).await?;
     if let Some(p) = here {
         return Ok(Json(json!({ "photo": p })));
     }
@@ -130,13 +137,8 @@ async fn begin(State(app): State<App>, v: Visitor, Path(roll): Path<Uuid>, Json(
     if let Some((id, received)) = begun {
         return Ok(Json(json!({ "id": id, "received": received })));
     }
-    let (used, photos): (i64, i64) = sqlx::query_as(
-        "select (coalesce((select sum(p.size) from photos p join rolls r on r.id = p.roll_id where r.user_id = $1), 0) + coalesce((select sum(u.size) from uploads u join rolls r on r.id = u.roll_id where r.user_id = $1), 0))::bigint,
-           (select count(*) from photos where roll_id = $2) + (select count(*) from uploads where roll_id = $2)",
-    ).bind(v.id).bind(roll).fetch_one(&mut *tx).await?;
-    if used + f.size > room {
-        return Err(Fail(StatusCode::INSUFFICIENT_STORAGE, "There is no room left. Delete a roll you no longer need."));
-    }
+    let (photos,): (i64,) = sqlx::query_as("select (select count(*) from photos where roll_id = $1) + (select count(*) from uploads where roll_id = $1)").bind(roll).fetch_one(&mut *tx).await?;
+    room(&mut tx, v.id, f.size).await?;
     if photos >= MAX_PHOTOS {
         return Err(bad("A roll holds 1000 photos. Start another one."));
     }
@@ -182,56 +184,77 @@ async fn take(app: App, v: Visitor, id: Uuid, at: i64, body: Bytes) -> Answer<(S
         return Ok((StatusCode::OK, Json(json!({ "received": end }))));
     }
 
-    // whole: look at it, make the copies, let it in
-    f.seek(std::io::SeekFrom::Start(0)).await.map_err(disk)?;
-    let (mut h, mut buf) = (Sha256::new(), vec![0u8; 1 << 16]);
+    drop(f);
+    sqlx::query("delete from uploads where id = $1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    let (p, twin) = admit(&app, roll, &key, &name, &part).await?;
+    Ok((StatusCode::OK, Json(json!({ "photo": p, "twin": twin }))))
+}
+
+/// Lets a whole file into a roll: looks at it, makes the copies. The file is taken away in any case.
+pub async fn admit(app: &App, roll: Uuid, key: &str, name: &str, part: &std::path::Path) -> Answer<(Photo, bool)> {
+    let r = admitted(app, roll, key, name, part).await;
+    let _ = tokio::fs::remove_file(part).await;
+    r
+}
+
+async fn admitted(app: &App, roll: Uuid, key: &str, name: &str, part: &std::path::Path) -> Answer<(Photo, bool)> {
+    let mut f = tokio::fs::File::open(part).await.map_err(disk)?;
+    let (mut h, mut buf, mut size) = (Sha256::new(), vec![0u8; 1 << 16], 0i64);
     loop {
         let n = f.read(&mut buf).await.map_err(disk)?;
         if n == 0 {
             break;
         }
         h.update(&buf[..n]);
+        size += n as i64;
     }
-    drop(f);
     let sha = h.finalize().to_vec();
-    sqlx::query("delete from uploads where id = $1").bind(id).execute(&mut *tx).await?;
-    let twin: Option<Photo> = sqlx::query_as(&format!("select {PHOTO} from photos p where p.roll_id = $1 and p.sha256 = $2")).bind(roll).bind(&sha).fetch_optional(&mut *tx).await?;
-    if let Some(p) = twin {
-        tx.commit().await?;
-        let _ = tokio::fs::remove_file(&part).await;
-        return Ok((StatusCode::OK, Json(json!({ "photo": p, "twin": true }))));
+    let twin = || sqlx::query_as::<_, Photo>(concat!("select ", photo!(), " from photos p where p.roll_id = $1 and p.sha256 = $2")).bind(roll).bind(sha.clone());
+    if let Some(p) = twin().fetch_optional(&app.db).await? {
+        return Ok((p, true));
     }
     let new = Uuid::new_v4();
     let dir = app.photo_dir(new);
     tokio::fs::create_dir_all(&dir).await.map_err(disk)?;
     let about = {
         let _turn = app.hands.acquire().await.expect("never closed");
-        let (p, d) = (part.clone(), dir.clone());
+        let (p, d) = (part.to_path_buf(), dir.clone());
         tokio::task::spawn_blocking(move || picture::copies(&p, &d)).await.unwrap_or(Err(Bad::NotJpeg))
     };
     let about = match about {
         Ok(a) => a,
         Err(e) => {
-            tx.commit().await?;
-            let _ = tokio::fs::remove_file(&part).await;
             let _ = tokio::fs::remove_dir_all(&dir).await;
             return Err(Fail(StatusCode::UNPROCESSABLE_ENTITY, if e == Bad::TooLarge { "More than 110 megapixels." } else { "Not a JPEG, or a broken one." }));
         }
     };
-    tokio::fs::rename(&part, dir.join("original.jpg")).await.map_err(disk)?;
-    let p: Option<Photo> = sqlx::query_as(
-        "insert into photos as p (id, roll_id, key, name, size, sha256, width, height, taken_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (roll_id, sha256) do nothing
-         returning p.id, p.name, p.width, p.height, p.keep, p.size",
-    ).bind(new).bind(roll).bind(key).bind(name).bind(size).bind(&sha).bind(about.width as i32).bind(about.height as i32).bind(about.taken_at).fetch_optional(&mut *tx).await?;
-    let (p, twin) = match p {
+    tokio::fs::rename(part, dir.join("original.jpg")).await.map_err(disk)?;
+    let made = sqlx::query_as::<_, Photo>(concat!(
+        "insert into photos as p (id, roll_id, key, name, size, sha256, width, height, taken_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (roll_id, sha256) do nothing returning ", photo!()
+    )).bind(new).bind(roll).bind(key).bind(name).bind(size).bind(&sha).bind(about.width as i32).bind(about.height as i32).bind(about.taken_at).fetch_optional(&app.db).await;
+    // its twin came in a moment before, or the roll was deleted meanwhile
+    if !matches!(made, Ok(Some(_))) {
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+    Ok(match made? {
         Some(p) => (p, false),
-        None => {
-            let _ = tokio::fs::remove_dir_all(&dir).await;
-            (sqlx::query_as(&format!("select {PHOTO} from photos p where p.roll_id = $1 and p.sha256 = $2")).bind(roll).bind(&sha).fetch_one(&mut *tx).await?, true)
-        }
-    };
-    tx.commit().await?;
-    Ok((StatusCode::OK, Json(json!({ "photo": p, "twin": twin }))))
+        None => (twin().fetch_one(&app.db).await?, true),
+    })
+}
+
+/// Is there room for `more` bytes?
+pub async fn room(tx: &mut sqlx::PgConnection, user: Uuid, more: i64) -> Answer<()> {
+    let (room, used) = taken(tx, user).await?;
+    if used + more > room { Err(Fail(StatusCode::INSUFFICIENT_STORAGE, "There is no room left. Delete a roll you no longer need.")) } else { Ok(()) }
+}
+/// The room a person has and how much of it is taken, files on their way included.
+pub async fn taken(tx: &mut sqlx::PgConnection, user: Uuid) -> sqlx::Result<(i64, i64)> {
+    sqlx::query_as(
+        "select u.room_bytes, (coalesce((select sum(p.size) from photos p join rolls r on r.id = p.roll_id where r.user_id = u.id), 0)
+           + coalesce((select sum(q.size) from prints q join photos p on p.id = q.photo_id join rolls r on r.id = p.roll_id where r.user_id = u.id), 0)
+           + coalesce((select sum(w.size) from uploads w join rolls r on r.id = w.roll_id where r.user_id = u.id), 0))::bigint from users u where u.id = $1 for update of u",
+    ).bind(user).fetch_one(tx).await
 }
 
 async fn file(State(app): State<App>, v: Visitor, Path((id, size)): Path<(Uuid, String)>) -> Answer<Response> {

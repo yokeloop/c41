@@ -1,5 +1,5 @@
 //! The routes. Whatever needs a person takes `Visitor`, which no request without a visit can make.
-use crate::{config::{Config, Signup}, people::{self, Entry}, rolls, telegram};
+use crate::{bot, config::Config, people::{self, Entry}, rolls, studio, telegram};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, FromRequestParts, State},
@@ -23,6 +23,22 @@ pub struct App {
     pub cfg: Arc<Config>,
     /// how many large pictures are unpacked at once
     pub hands: Arc<tokio::sync::Semaphore>,
+    /// how many previews are made at once
+    pub eyes: Arc<tokio::sync::Semaphore>,
+    /// there is something to develop; there is something for the chat
+    pub work: Arc<tokio::sync::Notify>,
+    pub post: Arc<tokio::sync::Notify>,
+    pub http: reqwest::Client,
+    /// the bot's own name, once Telegram has told it
+    pub bot: Arc<std::sync::OnceLock<String>>,
+}
+
+impl App {
+    pub fn new(db: PgPool, cfg: Arc<Config>) -> Self {
+        let http = reqwest::Client::builder().timeout(std::time::Duration::from_secs(300)).connect_timeout(std::time::Duration::from_secs(15)).build().expect("a client");
+        let one = |n| Arc::new(tokio::sync::Semaphore::new(n));
+        Self { db, cfg, hands: one(2), eyes: one(3), work: Arc::default(), post: Arc::default(), http, bot: Arc::default() }
+    }
 }
 
 pub struct Fail(pub StatusCode, pub &'static str);
@@ -44,7 +60,7 @@ fn cookie(h: &HeaderMap) -> Option<&str> {
     h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|p| p.trim().strip_prefix(COOKIE)?.strip_prefix('='))
 }
 
-fn set_cookie(key: &str, age: i64) -> [(HeaderName, String); 1] {
+pub fn set_cookie(key: &str, age: i64) -> [(HeaderName, String); 1] {
     [(header::SET_COOKIE, format!("{COOKIE}={key}; Path=/; Max-Age={age}; Secure; HttpOnly; SameSite=Lax"))]
 }
 
@@ -101,15 +117,39 @@ async fn webhook(State(app): State<App>, h: HeaderMap, Json(update): Json<Value>
     if !bool::from(given.ct_eq(app.cfg.webhook_secret.as_bytes())) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let who = format!("telegram:{}", update["message"]["from"]["id"]);
-    let allowed = match &app.cfg.signup {
-        Signup::Open => true,
-        Signup::Closed(list) => list.contains(&who),
-    };
-    match telegram::answer(&update, allowed, &app.cfg.public_url) {
-        Some(a) => Json(a).into_response(),
-        None => StatusCode::OK.into_response(),
+    match bot::update(&app, &update).await {
+        Ok(Some(a)) => Json(a).into_response(),
+        Ok(None) => StatusCode::OK.into_response(),
+        Err(e) => {
+            // Telegram sends it again
+            tracing::error!("the webhook: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
     }
+}
+
+async fn out_everywhere(State(app): State<App>, v: Visitor) -> Result<Response, Fail> {
+    sqlx::query("delete from sessions where user_id = $1").bind(v.id).execute(&app.db).await?;
+    Ok((set_cookie("", 0), StatusCode::NO_CONTENT).into_response())
+}
+
+async fn account(State(app): State<App>, v: Visitor) -> Result<Json<Value>, Fail> {
+    let (room, used) = rolls::taken(&mut *app.db.acquire().await?, v.id).await?;
+    Ok(Json(json!({ "name": v.name, "room": room, "used": used })))
+}
+
+/// The account, its rolls and their files, for good.
+async fn farewell(State(app): State<App>, v: Visitor) -> Result<Response, Fail> {
+    let photos: Vec<(Uuid,)> = sqlx::query_as("select p.id from photos p join rolls r on r.id = p.roll_id where r.user_id = $1").bind(v.id).fetch_all(&app.db).await?;
+    let parts: Vec<(Uuid,)> = sqlx::query_as("select u.id from uploads u join rolls r on r.id = u.roll_id where r.user_id = $1").bind(v.id).fetch_all(&app.db).await?;
+    sqlx::query("delete from users where id = $1").bind(v.id).execute(&app.db).await?;
+    for (p,) in photos {
+        let _ = tokio::fs::remove_dir_all(app.photo_dir(p)).await;
+    }
+    for (p,) in parts {
+        let _ = tokio::fs::remove_file(app.part(p)).await;
+    }
+    Ok((set_cookie("", 0), StatusCode::NO_CONTENT).into_response())
 }
 
 pub fn router(app: App) -> Router {
@@ -121,7 +161,11 @@ pub fn router(app: App) -> Router {
         .route("/api/auth/telegram", post(sign_in_telegram))
         .route("/api/auth/out", post(sign_out))
         .route("/api/me", get(me))
+        .route("/api/auth/out-everywhere", post(out_everywhere))
+        .route("/api/account", get(account).delete(farewell))
         .merge(rolls::routes())
+        .merge(studio::routes())
+        .merge(bot::routes())
         .route("/api/{*rest}", axum::routing::any(|| async { Fail(StatusCode::NOT_FOUND, "There is nothing here.") }))
         .route("/bot/webhook", post(webhook))
         .layer(DefaultBodyLimit::max(256 << 10))
