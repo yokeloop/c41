@@ -51,7 +51,13 @@
   const done = $derived(items.filter((i) => i.state === "done").length);
   const bad = $derived(items.filter((i) => i.state === "bad"));
   const share = $derived(items.reduce((s, i) => s + i.sent, 0) / Math.max(1, items.reduce((s, i) => s + i.size, 0)));
-  onLanded((r, p) => { if (r === id && roll && !roll.photos.some((x) => x.id === p.id)) roll.photos.push(frameOf(p)); });
+  onLanded((r, p) => {
+    if (r !== id || !roll) return;
+    const was = roll.photos.find((x) => x.id === p.id);
+    // the other half of a pair: the photo that is here is made from the DNG now
+    if (was) [was.name, was.w, was.h] = [p.name, p.width, p.height];
+    else roll.photos.push(frameOf(p));
+  });
   // all landed: the server's order, by the time they were taken
   $effect(() => { if (over) settled().then(show).then(() => !bad.length && !skipped.length && clear(id)); });
 

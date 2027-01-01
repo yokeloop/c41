@@ -19,6 +19,8 @@ pub const MAX_FILE: i64 = 50 << 20;
 /// The page sends pieces of 2 MB.
 pub const MAX_PIECE: usize = 4 << 20;
 const MAX_PHOTOS: i64 = 1000;
+/// Two small copies that differ by less are one shot.
+const SAME: f32 = 7.;
 
 pub(crate) type Answer<T = Json<Value>> = Result<T, Fail>;
 pub(crate) const NONE: Fail = Fail(StatusCode::NOT_FOUND, "There is nothing here.");
@@ -52,8 +54,10 @@ pub struct Photo {
     pub rev: i32,
     pub since: Option<chrono::DateTime<chrono::Utc>>,
     pub own: bool,
+    /// made from a DNG
+    pub raw: bool,
 }
-macro_rules! photo { () => { "p.id, p.name, p.width, p.height, p.keep, p.size, p.edit, p.rev, p.since, p.own" } }
+macro_rules! photo { () => { "p.id, p.name, p.width, p.height, p.keep, p.size, p.edit, p.rev, p.since, p.own, p.raw" } }
 pub(crate) use photo;
 
 pub(crate) fn name_of(s: &str, otherwise: &str) -> String {
@@ -234,22 +238,43 @@ async fn admitted(app: &App, roll: Uuid, key: &str, name: &str, part: &std::path
     let made = async {
         let mut tx = app.db.begin().await?;
         // it comes in wearing the look of the roll; a change of that look waits for it or comes first
-        let (look, since): (Option<Value>, Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as("select look, look_since from rolls where id = $1 for share").bind(roll).fetch_optional(&mut *tx).await?.unwrap_or_default();
+        let (look, since): (Option<Value>, Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as("select look, look_since from rolls where id = $1 for update").bind(roll).fetch_optional(&mut *tx).await?.unwrap_or_default();
+        // a phone writes a JPEG and a DNG of one shot: together they are one photo, made from the DNG
+        if let Some(at) = about.taken_at {
+            let near: Vec<(Uuid,)> = sqlx::query_as("select id from photos where roll_id = $1 and raw <> $2 and not paired and taken_at between $3 - interval '2 seconds' and $3 + interval '2 seconds' order by abs(extract(epoch from taken_at - $3)) limit 8").bind(roll).bind(about.raw).bind(at).fetch_all(&mut *tx).await?;
+            for (other,) in near {
+                let (a, b) = (dir.join("s.jpg"), app.photo_dir(other).join("s.jpg"));
+                if !tokio::task::spawn_blocking(move || picture::apart(&a, &b)).await.ok().flatten().is_some_and(|d| d < SAME) { continue; }
+                if !about.raw {
+                    let p = sqlx::query_as::<_, Photo>(concat!("update photos p set paired = true where p.id = $1 returning ", photo!())).bind(other).fetch_one(&mut *tx).await?;
+                    tx.commit().await?;
+                    return Ok(Some((p, true)));
+                }
+                // the DNG takes the JPEG's place: its edit, history and versions stay with the photo
+                let p = sqlx::query_as::<_, Photo>(concat!("update photos p set paired = true, raw = true, key = $2, name = $3, size = $4, sha256 = $5, width = $6, height = $7, taken_at = $8 where p.id = $1 returning ", photo!()))
+                    .bind(other).bind(key).bind(name).bind(size).bind(&sha).bind(about.width as i32).bind(about.height as i32).bind(at).fetch_one(&mut *tx).await?;
+                let to = app.photo_dir(other);
+                for f in ["original.dng", "m.jpg", "s.jpg"] { tokio::fs::rename(dir.join(f), to.join(f)).await?; }
+                tx.commit().await?;
+                let _ = tokio::fs::remove_file(to.join("original.jpg")).await;
+                return Ok(Some((p, true)));
+            }
+        }
         let p = sqlx::query_as::<_, Photo>(concat!(
-            "insert into photos as p (id, roll_id, key, name, size, sha256, width, height, taken_at, edit, since, rev) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) on conflict (roll_id, sha256) do nothing returning ", photo!()
-        )).bind(new).bind(roll).bind(key).bind(name).bind(size).bind(&sha).bind(about.width as i32).bind(about.height as i32).bind(about.taken_at).bind(&look).bind(since).bind(look.is_some() as i32).fetch_optional(&mut *tx).await?;
+            "insert into photos as p (id, roll_id, key, name, size, sha256, width, height, taken_at, edit, since, rev, raw) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) on conflict (roll_id, sha256) do nothing returning ", photo!()
+        )).bind(new).bind(roll).bind(key).bind(name).bind(size).bind(&sha).bind(about.width as i32).bind(about.height as i32).bind(about.taken_at).bind(&look).bind(since).bind(look.is_some() as i32).bind(about.raw).fetch_optional(&mut *tx).await?;
         if let (Some(_), Some(look)) = (&p, &look) {
             sqlx::query("insert into steps (photo_id, n, label, edit) values ($1, 1, 'Roll look', $2)").bind(new).bind(look).execute(&mut *tx).await?;
         }
         tx.commit().await?;
-        Ok::<_, sqlx::Error>(p)
+        Ok::<_, sqlx::Error>(p.map(|p| (p, false)))
     }.await;
     // its twin came in a moment before, or the roll was deleted meanwhile
-    if !matches!(made, Ok(Some(_))) {
+    if !matches!(made, Ok(Some((_, false)))) {
         let _ = tokio::fs::remove_dir_all(&dir).await;
     }
     Ok(match made? {
-        Some(p) => (p, false),
+        Some(p) => p,
         None => (twin().fetch_one(&app.db).await?, true),
     })
 }
@@ -273,9 +298,12 @@ async fn file(State(app): State<App>, v: Visitor, Path((id, size)): Path<(Uuid, 
         return Err(NONE);
     }
     sqlx::query("select 1 from photos p join rolls r on r.id = p.roll_id where p.id = $1 and r.user_id = $2").bind(id).bind(v.id).fetch_optional(&app.db).await?.ok_or(NONE)?;
-    let bytes = tokio::fs::read(app.photo_dir(id).join(format!("{size}.jpg"))).await.map_err(disk)?;
+    let dir = app.photo_dir(id);
+    let file = if size == "original" { picture::original(&dir).ok_or(NONE)? } else { dir.join(format!("{size}.jpg")) };
+    let kind = if file.extension().is_some_and(|e| e == "dng") { "image/x-adobe-dng" } else { "image/jpeg" };
+    let bytes = tokio::fs::read(file).await.map_err(disk)?;
     // a photo never changes under its address; only this browser may keep it
-    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, max-age=31536000, immutable")], Body::from(bytes)).into_response())
+    Ok(([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "private, max-age=31536000, immutable")], Body::from(bytes)).into_response())
 }
 
 #[derive(Deserialize)]

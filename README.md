@@ -10,7 +10,7 @@ Open [@c41app](https://t.me/c41app) in Telegram or the page in a browser, load p
 | Page with the editor | `web/`, Svelte 5, WebGL2 |
 | The installed app | `web/sw.js`, `web/public/app.webmanifest`: the page, the films and copies of photos kept on the device, editing without a connection, Share from the gallery |
 | The engine, twice | `web/src/ed/gl` draws the edit under the finger, `server/src/engine.rs` makes the finished photo; on the same copy they differ by about one level of 255, which is JPEG's own noise |
-| RAW | `server/src/raw.rs`: LibRaw (`dcraw_emu`) opens a DNG, noise goes, light and colour are fitted to the preview the phone put into it; the finished photo is made from 16 bits |
+| RAW | `server/src/raw.rs`: LibRaw (`dcraw_emu`) opens a DNG, noise goes, light and colour are fitted to the preview the phone put into it; the finished photo is made from 16 bits. A JPEG and a DNG of one shot are one photo, in whatever order they come |
 | Films | `web/public/films`, 103 tables, a licence in each folder |
 | The bot's avatar | `brand/`, drawn by `brand/make.py` |
 | Deploy | `docker-compose.yml`: the app, its own Postgres and hourly dumps; variables in `.env.example`. Photos and dumps lie in `DATA_DIR`: copy that folder to another machine |

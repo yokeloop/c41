@@ -76,3 +76,70 @@ async fn a_dng_becomes_a_photo() {
     assert!(v["prints"][0]["name"].as_str().unwrap().ends_with(".jpg"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The JPEG the phone writes next to `dng()`: the same scene in its own light, a date of the same second.
+fn beside(w: u32, h: u32, at: &str, flip: bool) -> Vec<u8> {
+    let pic = image::RgbImage::from_fn(w, h, |x, y| { let x = if flip { w - 1 - x } else { x }; let y = if flip { h - 1 - y } else { y }; let p = [0.05 + 0.35 * x as f32 / w as f32, 0.05 + 0.3 * y as f32 / h as f32, 0.2f32]; image::Rgb(std::array::from_fn(|c| ((p[c] * 2. * [1.2f32, 1., 0.7][c]).min(1.).powf(1. / 2.2) * 255.) as u8)) });
+    let f = std::env::temp_dir().join(format!("c41-{}.jpg", uuid::Uuid::new_v4()));
+    let at = chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%d %H:%M:%S").unwrap();
+    c41::picture::write(&pic, &f, 92, Some(c41::picture::when(at))).unwrap();
+    let b = std::fs::read(&f).unwrap();
+    std::fs::remove_file(f).unwrap();
+    b
+}
+
+#[tokio::test]
+async fn a_jpeg_and_a_dng_of_one_shot_are_one_photo() {
+    let db = database("pairs").await;
+    let dir = std::env::temp_dir().join(format!("c41-test-{}", uuid::Uuid::new_v4()));
+    for d in ["photos", "parts"] { std::fs::create_dir_all(dir.join(d)).unwrap(); }
+    let app = app_at(&db, "open", "", dir.clone());
+    let s = c41::app::router(app.clone());
+    let ann = key(&sign_in(&s, 1).await);
+    let new = || { let (s, ann) = (s.clone(), ann.clone()); async move { format!("/api/rolls/{}", json(send(&s, "POST", "/api/rolls", &ann, json!({ "name": "Pairs" })).await).await["id"].as_str().unwrap()) } };
+    let load = |r: &str, name: &'static str, b: Vec<u8>| { let (s, ann, r) = (s.clone(), ann.clone(), r.to_string()); async move {
+        let u = json(send(&s, "POST", &format!("{r}/uploads"), &ann, json!({ "key": name, "name": name, "size": b.len() })).await).await;
+        json(put(&s, &format!("/api/uploads/{}?at=0", u["id"].as_str().unwrap()), &ann, &b).await).await["photo"].clone()
+    } };
+    let see = |r: &str| { let (s, ann, r) = (s.clone(), ann.clone(), r.to_string()); async move { json(with(&s, "GET", &r, &ann).await).await } };
+    let (raw, jpg) = (dng(800, 600), |at: &str| beside(800, 600, at, false));
+
+    // the JPEG first, edited and developed; then its DNG, a second apart by the clock
+    let r = new().await;
+    let p = load(&r, "1.jpg", jpg("2026-12-31 10:20:31")).await;
+    let id = p["id"].as_str().unwrap().to_string();
+    send(&s, "PUT", &format!("/api/photos/{id}/edit"), &ann, json!({ "edit": { "exposure": 1, "turn": 1 }, "label": "x", "since": null })).await;
+    send(&s, "POST", &format!("{r}/develop"), &ann, json!(null)).await;
+    while c41::studio::next(&app).await.unwrap() {}
+    assert_eq!(see(&r).await["changed"], json!([]));
+    let q = load(&r, "2.dng", raw.clone()).await;
+    assert_eq!((q["id"].as_str().unwrap(), q["raw"].as_bool(), q["name"].as_str()), (&id[..], Some(true), Some("2.dng")));
+    let now = see(&r).await;
+    assert_eq!(now["photos"].as_array().unwrap().len(), 1);
+    assert_eq!((now["photos"][0]["edit"]["exposure"].as_f64(), now["photos"][0]["edit"]["turn"].as_u64()), (Some(1.), Some(1)), "the edit stays");
+    assert_eq!(now["changed"], json!([id]), "the next version is made from the DNG");
+    let old = bytes(with(&s, "GET", &format!("/api/photos/{id}/original"), &ann).await).await;
+    assert!(c41::raw::is_tiff(&old) && std::fs::read_dir(app.photo_dir(id.parse().unwrap())).unwrap().all(|f| f.unwrap().file_name() != "original.jpg"));
+    send(&s, "POST", &format!("{r}/develop"), &ann, json!(null)).await;
+    while c41::studio::next(&app).await.unwrap() {}
+    assert_eq!((see(&r).await["version"].as_i64(), see(&r).await["changed"].clone()), (Some(2), json!([])));
+    // its pair is complete: the next JPEG of that moment is another shot
+    load(&r, "3.jpg", beside(810, 608, "2026-12-31 10:20:30", false)).await;
+    assert_eq!(see(&r).await["photos"].as_array().unwrap().len(), 2);
+
+    // the DNG first; beside it another scene of the same second and the same scene of another minute
+    let r = new().await;
+    let id = load(&r, "2.dng", raw.clone()).await["id"].clone();
+    load(&r, "other.jpg", beside(800, 600, "2026-12-31 10:20:30", true)).await;
+    load(&r, "later.jpg", jpg("2026-12-31 10:21:30")).await;
+    assert_eq!(see(&r).await["photos"].as_array().unwrap().len(), 3);
+    assert_eq!(load(&r, "1.jpg", jpg("2026-12-31 10:20:30")).await["id"], id);
+    assert_eq!(see(&r).await["photos"].as_array().unwrap().len(), 3);
+
+    // both at once, as the page sends them
+    let r = new().await;
+    tokio::join!(load(&r, "1.jpg", jpg("2026-12-31 10:20:30")), load(&r, "2.dng", raw));
+    let now = see(&r).await;
+    assert_eq!((now["photos"].as_array().unwrap().len(), now["photos"][0]["raw"].as_bool()), (1, Some(true)));
+    let _ = std::fs::remove_dir_all(dir);
+}

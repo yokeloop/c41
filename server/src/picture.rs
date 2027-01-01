@@ -23,6 +23,7 @@ pub struct About {
     pub taken_at: Option<NaiveDateTime>,
     /// what the original is called on the disk
     pub file: &'static str,
+    pub raw: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -40,6 +41,9 @@ fn exif(file: &Path) -> (Orientation, Option<NaiveDateTime>) {
         exif::Value::Ascii(v) => NaiveDateTime::parse_from_str(std::str::from_utf8(v.first()?).ok()?.trim_end_matches('\0').trim(), "%Y:%m:%d %H:%M:%S").ok(),
         _ => None,
     });
+    // "056" is 56 thousandths
+    let part = x.get_field(exif::Tag::SubSecTimeOriginal, exif::In::PRIMARY).and_then(|f| match &f.value { exif::Value::Ascii(v) => format!("0.{}", std::str::from_utf8(v.first()?).ok()?.trim_end_matches('\0').trim()).parse::<f64>().ok(), _ => None }).unwrap_or(0.);
+    let at = at.map(|a| a + chrono::TimeDelta::milliseconds((part * 1000.) as i64));
     (turn, at)
 }
 
@@ -131,10 +135,23 @@ impl Original {
 /// Looks at an original and writes its copies.
 pub fn copies(original: &Path, dir: &Path) -> Result<About, Bad> {
     let (pic, taken_at) = Original::read(original)?;
-    let file = if matches!(pic, Original::Raw(_)) { "original.dng" } else { "original.jpg" };
+    let raw = matches!(pic, Original::Raw(_));
+    let file = if raw { "original.dng" } else { "original.jpg" };
     let pic = pic.plain();
     small(&pic, dir, "").map_err(|_| Bad::NotJpeg)?;
-    Ok(About { width: pic.width(), height: pic.height(), taken_at, file })
+    Ok(About { width: pic.width(), height: pic.height(), taken_at, file, raw })
+}
+
+/// The original in a photo's folder; where both are, the DNG has just taken the JPEG's place.
+pub fn original(dir: &Path) -> Option<std::path::PathBuf> {
+    ["original.dng", "original.jpg"].map(|n| dir.join(n)).into_iter().find(|f| f.exists())
+}
+
+/// How far two small copies are from being one shot: the mean difference of their brightness, of 255.
+pub fn apart(a: &Path, b: &Path) -> Option<f32> {
+    let look = |p: &Path| { let p = read(p).ok()?.0; Some((p.width() as f32 / p.height() as f32, image::imageops::grayscale(&image::imageops::resize(&p, 48, 48, FilterType::Triangle)))) };
+    let ((ra, a), (rb, b)) = (look(a)?, look(b)?);
+    ((ra / rb - 1.).abs() < 0.03).then(|| a.iter().zip(b.iter()).map(|(x, y)| x.abs_diff(*y) as f32).sum::<f32>() / 2304.)
 }
 
 /// The only thing a finished photo says about itself: when it was taken. No place, no camera.

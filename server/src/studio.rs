@@ -17,11 +17,12 @@ use std::{collections::HashSet, path::PathBuf};
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
-/// What a print is made with: the same mark is the same picture.
-pub fn mark(e: &Edit) -> String {
+/// What a print is made with: the same mark is the same picture. A photo whose JPEG gave way to its DNG is made anew.
+pub fn mark(e: &Edit, raw: bool) -> String {
+    let raw = if raw { "|raw" } else { "" };
     // the grain has a number of its own: a change of it does not ask for photos without any to be made again
     let grain = if e.grain > 0. { format!("|grain{}", engine::GRAIN) } else { String::new() };
-    hex::encode(&Sha256::digest(format!("{}|{}{grain}", engine::ENGINE, serde_json::to_string(e).expect("an edit is text")))[..16])
+    hex::encode(&Sha256::digest(format!("{}|{}{grain}{raw}", engine::ENGINE, serde_json::to_string(e).expect("an edit is text")))[..16])
 }
 fn edit_of(v: &Option<Value>) -> Edit {
     v.as_ref().and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
@@ -44,7 +45,7 @@ pub async fn state(app: &App, roll: Uuid) -> sqlx::Result<Now> {
     let shown: HashSet<(Uuid, String)> = sqlx::query_as("select q.photo_id, q.mark from versions v join version_prints w on w.version_id = v.id join prints q on q.id = w.print_id where v.roll_id = $1 and v.n = $2").bind(roll).bind(version).fetch_all(&app.db).await?.into_iter().collect();
     let changed = if version == 0 { vec![] } else {
         photos.iter().filter(|p| {
-            let in_it = shown.contains(&(p.id, mark(&edit_of(&p.edit))));
+            let in_it = shown.contains(&(p.id, mark(&edit_of(&p.edit), p.raw)));
             let was = shown.iter().any(|(id, _)| *id == p.id);
             if p.keep { !in_it } else { was }
         }).map(|p| p.id).collect()
@@ -145,9 +146,9 @@ fn jpeg(bytes: Vec<u8>) -> Response {
 /// The photo with its edit, small: what the roll shows before it is developed. Made when asked for.
 async fn now(State(app): State<App>, v: Visitor, Path((id, size)): Path<(Uuid, String)>) -> Answer<Response> {
     let Some((name, edge, quality)) = picture::SIZES.into_iter().find(|s| s.0 == size) else { return Err(NONE) };
-    let (edit,): (Option<Value>,) = sqlx::query_as("select p.edit from photos p join rolls r on r.id = p.roll_id where p.id = $1 and r.user_id = $2").bind(id).bind(v.id).fetch_optional(&app.db).await?.ok_or(NONE)?;
+    let (edit, raw): (Option<Value>, bool) = sqlx::query_as("select p.edit, p.raw from photos p join rolls r on r.id = p.roll_id where p.id = $1 and r.user_id = $2").bind(id).bind(v.id).fetch_optional(&app.db).await?.ok_or(NONE)?;
     let (e, dir) = (edit_of(&edit), app.photo_dir(id).join("now"));
-    let file = dir.join(format!("{}{name}.jpg", mark(&e)));
+    let file = dir.join(format!("{}{name}.jpg", mark(&e, raw)));
     if let Ok(b) = tokio::fs::read(&file).await {
         return Ok(jpeg(b));
     }
@@ -157,7 +158,7 @@ async fn now(State(app): State<App>, v: Visitor, Path((id, size)): Path<(Uuid, S
         let base = picture::read(&photo.join("m.jpg")).map_err(|_| std::io::Error::other("no copy"))?.0;
         let pic = engine::develop(&base, &base, &e, film(&web, &e), edge);
         // of the earlier edits nothing is kept
-        let stem = mark(&e);
+        let stem = mark(&e, raw);
         for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             if !f.file_name().to_string_lossy().starts_with(&stem) { let _ = std::fs::remove_file(f.path()); }
         }
@@ -184,16 +185,16 @@ async fn develop(State(app): State<App>, v: Visitor, Path(id): Path<Uuid>) -> An
     if let Some((n,)) = going {
         return Ok(Json(json!({ "n": n })));
     }
-    let photos: Vec<(Uuid, Option<Value>)> = sqlx::query_as("select id, edit from photos where roll_id = $1 and keep order by taken_at nulls last, name, id").bind(id).fetch_all(&mut *tx).await?;
+    let photos: Vec<(Uuid, Option<Value>, bool)> = sqlx::query_as("select id, edit, raw from photos where roll_id = $1 and keep order by taken_at nulls last, name, id").bind(id).fetch_all(&mut *tx).await?;
     if photos.is_empty() {
         return Err(Fail(StatusCode::BAD_REQUEST, "There is no photo to develop in this roll."));
     }
     let (version, n): (Uuid, i32) = sqlx::query_as("insert into versions (roll_id, n) values ($1, (select coalesce(max(n), 0) + 1 from versions where roll_id = $1)) returning id, n").bind(id).fetch_one(&mut *tx).await?;
     let wide = photos.len().to_string().len().max(2);
-    for (i, (photo, edit)) in photos.iter().enumerate() {
+    for (i, (photo, edit, raw)) in photos.iter().enumerate() {
         let e = edit_of(edit);
         let (print,): (Uuid,) = sqlx::query_as("insert into prints (photo_id, mark, edit) values ($1, $2, $3) on conflict (photo_id, mark) do update set state = case when prints.state = 'bad' then 'wait' else prints.state end returning id")
-            .bind(photo).bind(mark(&e)).bind(serde_json::to_value(&e).expect("an edit is text")).fetch_one(&mut *tx).await?;
+            .bind(photo).bind(mark(&e, *raw)).bind(serde_json::to_value(&e).expect("an edit is text")).fetch_one(&mut *tx).await?;
         sqlx::query("insert into version_prints (version_id, print_id, pos, name) values ($1, $2, $3, $4)").bind(version).bind(print).bind(i as i32).bind(format!("{}-{:0wide$}.jpg", slug(&name), i + 1)).execute(&mut *tx).await?;
     }
     finish(&mut tx).await?;
@@ -244,7 +245,7 @@ pub async fn next(app: &App) -> sqlx::Result<bool> {
         let _turn = app.hands.acquire().await.expect("never closed");
         tokio::task::spawn_blocking(move || -> Result<(u32, u32, i64, i64), String> {
             let e = edit_of(&edit);
-            let original = ["original.jpg", "original.dng"].map(|n| dir.join(n)).into_iter().find(|f| f.exists()).ok_or("the original is gone")?;
+            let original = picture::original(&dir).ok_or("the original is gone")?;
             let pic = Original::read(&original).map_err(|e| format!("{e:?}"))?.0;
             let base = picture::fit(&pic.plain(), 1600);
             // of a RAW every tone goes into the finished photo
