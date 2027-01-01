@@ -1,7 +1,7 @@
 <script lang="ts">
   import { call, Refusal, wait } from "./api";
   import Mark from "./Mark.svelte";
-  import { inTelegram } from "./telegram";
+  import { launchData } from "./telegram";
   let { error, enter }: { error: string; enter: () => void } = $props();
   // in a browser: the page shows a number, the bot asks for the same one
   let door = $state<{ key: string; number: number; link: string } | null>(null);
@@ -28,7 +28,7 @@
     <div class="do"><a class="btn main" href={door.link} target="_blank" rel="noopener">Open the bot</a><button class="btn" onclick={() => (door = null)}>Cancel</button></div>
   {:else}
     <div class="say"><Mark size={104} /><h1>Load a roll.<br />Edit it. Develop it.</h1><p>Photos from your phone or a small camera, edited like film and saved back where you need them.</p></div>
-    <div class="do">{#if error || say}<p role="alert" class="error">{error || say}</p>{/if}{#if inTelegram}<button class="btn main" onclick={enter}>Try again</button>{:else}<button class="btn main" onclick={knock}>Continue with Telegram</button><p class="fine">New here? The same button makes your account.</p>{/if}</div>
+    <div class="do">{#if error || say}<p role="alert" class="error">{error || say}</p>{/if}{#if launchData}<button class="btn main" onclick={enter}>Try again</button>{:else}<button class="btn main" onclick={knock}>Continue with Telegram</button><p class="fine">New here? The same button makes your account.</p>{/if}</div>
   {/if}
 </main>
 
