@@ -157,8 +157,3 @@ async fn a_roll_is_developed_twice() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-async fn bytes(r: axum::response::Response) -> Vec<u8> {
-    use http_body_util::BodyExt;
-    assert_eq!(r.status(), S::OK);
-    r.into_body().collect().await.unwrap().to_bytes().to_vec()
-}

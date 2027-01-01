@@ -56,3 +56,8 @@ pub async fn send(s: &Router, method: &str, path: &str, cookie: &str, body: serd
 pub async fn put(s: &Router, path: &str, cookie: &str, body: &[u8]) -> Response<Body> {
     s.clone().oneshot(Request::put(path).header(header::COOKIE, cookie).body(Body::from(body.to_vec())).unwrap()).await.unwrap()
 }
+pub async fn bytes(r: axum::response::Response) -> Vec<u8> {
+    use http_body_util::BodyExt;
+    assert_eq!(r.status(), axum::http::StatusCode::OK);
+    r.into_body().collect().await.unwrap().to_bytes().to_vec()
+}

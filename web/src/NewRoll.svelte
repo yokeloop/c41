@@ -29,8 +29,8 @@
   <h1>Load photos</h1>
   <!-- "image/*" opens the gallery of a phone, "image/jpeg,.jpg" the files and a card that is plugged in -->
   <label class="way"><span class="sign"><Icon name="phone" size={28} /></span><span class="what"><b>From this phone</b><small>Choose in the gallery, many at once</small></span><Icon name="next" size={20} /><input type="file" multiple accept="image/*" onchange={chosen} disabled={busy} /></label>
-  <label class="way"><span class="sign"><Icon name="card" size={28} /></span><span class="what"><b>From a camera or a card</b><small>Plug it in and choose the files</small></span><Icon name="next" size={20} /><input type="file" multiple accept=".jpg,.jpeg,application/octet-stream" onchange={chosen} disabled={busy} /></label>
-  <p class="note top">{#if error}<span role="alert">{error}</span>{:else}JPEG up to 50 MB each; RAW files are passed over. The originals are never changed.{/if}</p>
+  <label class="way"><span class="sign"><Icon name="card" size={28} /></span><span class="what"><b>From a camera or a card</b><small>Plug it in and choose the files</small></span><Icon name="next" size={20} /><input type="file" multiple accept=".jpg,.jpeg,.dng,application/octet-stream" onchange={chosen} disabled={busy} /></label>
+  <p class="note top">{#if error}<span role="alert">{error}</span>{:else}JPEG, or DNG from a phone that shoots RAW, up to 50 MB each. The originals are never changed.{/if}</p>
 </main>
 
 <style>

@@ -7,11 +7,13 @@ import { all, drop, put, safe } from "./store";
 const PIECE = 2 << 20;
 export interface Item { key: string; name: string; size: number; sent: number; state: "wait" | "go" | "done" | "bad" | "skip"; error: string; photo: Photo | null }
 interface Job { roll: string; file: File; item: Item; looked: Promise<void> }
-/** A gallery hands over RAW next to JPEG: what is not a JPEG stays on the phone and costs no traffic. */
+/** What c41 cannot read stays on the phone and costs no traffic: it takes JPEG and the DNG of a phone. */
 async function look(file: File, item: Item): Promise<void> {
-  const [a, b, c] = new Uint8Array(await file.slice(0, 3).arrayBuffer().catch(() => new ArrayBuffer(0)));
+  const [a, b, c, d] = new Uint8Array(await file.slice(0, 4).arrayBuffer().catch(() => new ArrayBuffer(0)));
   // a file that cannot be read says so when it is sent
-  if (a !== undefined && !(a === 0xff && b === 0xd8 && c === 0xff)) item.state = "skip";
+  const jpeg = a === 0xff && b === 0xd8 && c === 0xff;
+  const dng = /\.dng$/i.test(file.name) && ((a === 0x49 && b === 0x49 && c === 42 && d === 0) || (a === 0x4d && b === 0x4d && c === 0 && d === 42));
+  if (a !== undefined && !jpeg && !dng) item.state = "skip";
 }
 
 export const loading = $state<{ items: Record<string, Item[]>; offline: boolean }>({ items: {}, offline: false });

@@ -1,5 +1,5 @@
 //! The edits of a roll, developing it, and taking the finished photos away.
-use crate::{app::{App, Fail, Visitor}, edit::Edit, engine::{self, Film}, picture, rolls::{Answer, NONE, Photo, disk, photo}};
+use crate::{app::{App, Fail, Visitor}, edit::Edit, engine::{self, Film}, picture::{self, Original}, rolls::{Answer, NONE, Photo, disk, photo}};
 use axum::{
     Json, Router,
     body::Body,
@@ -244,9 +244,14 @@ pub async fn next(app: &App) -> sqlx::Result<bool> {
         let _turn = app.hands.acquire().await.expect("never closed");
         tokio::task::spawn_blocking(move || -> Result<(u32, u32, i64, i64), String> {
             let e = edit_of(&edit);
-            let pic = picture::read(&dir.join("original.jpg")).map_err(|e| format!("{e:?}"))?.0;
-            let base = picture::fit(&pic, 1600);
-            let out = engine::develop(&pic, &base, &e, film(&web, &e), 0);
+            let original = ["original.jpg", "original.dng"].map(|n| dir.join(n)).into_iter().find(|f| f.exists()).ok_or("the original is gone")?;
+            let pic = Original::read(&original).map_err(|e| format!("{e:?}"))?.0;
+            let base = picture::fit(&pic.plain(), 1600);
+            // of a RAW every tone goes into the finished photo
+            let out = match &pic {
+                Original::Jpeg(p) => engine::develop(p, &base, &e, film(&web, &e), 0),
+                Original::Raw(p) => engine::develop(p, &base, &e, film(&web, &e), 0),
+            };
             drop(pic);
             let to = dir.join("prints");
             let save = || -> std::io::Result<(i64, i64)> {

@@ -46,7 +46,7 @@
   const all = $derived(loading.items[id] ?? []);
   const items = $derived(all.filter((i) => i.state !== "skip"));
   const skipped = $derived(all.filter((i) => i.state === "skip"));
-  const raw = $derived(skipped.every((i) => /\.(dng|raw|raf|arw|cr[23]|nef|orf|rw2)$/i.test(i.name)));
+  const raw = $derived(skipped.every((i) => /\.(raw|raf|arw|cr[23]|nef|orf|rw2)$/i.test(i.name)));
   const over = $derived(all.length > 0 && !active(id));
   const done = $derived(items.filter((i) => i.state === "done").length);
   const bad = $derived(items.filter((i) => i.state === "bad"));
@@ -202,7 +202,7 @@
   {#if items.length && !over}
     <div class="load" role="status"><h1>Loading {Math.min(done + 1, items.length)} of {items.length}</h1><div class="bar"><div style:transform="scaleX({share})"></div></div><p>{loading.offline ? "No connection. Loading goes on by itself when it is back." : "Keep c41 open. You can already edit what has loaded. If it closes, loading goes on when you open it again."}</p></div>
   {/if}
-  {#if skipped.length}<p class="note" role="status"><b>{count(skipped.length, raw ? "RAW file" : "file")} left on your device</b><br />c41 takes JPEG only.{#if raw}{' '}A phone that shoots RAW usually keeps a JPEG of the same photo next to it: choose that one.{/if}{#if over && !bad.length} <br /><button class="link" onclick={() => clear(id)}>Close</button>{/if}</p>{/if}
+  {#if skipped.length}<p class="note" role="status"><b>{count(skipped.length, raw ? "RAW file" : "file")} left on your device</b><br />c41 takes JPEG, and DNG from a phone.{#if over && !bad.length} <br /><button class="link" onclick={() => clear(id)}>Close</button>{/if}</p>{/if}
   {#if bad.length}<div class="note" role="alert"><b>{count(bad.length, "file")} did not load</b>{#each bad as b (b.key)}<br />{b.name}: {b.error}{/each}{#if over} <br /><button class="link" onclick={() => clear(id)}>Close</button>{/if}</div>{/if}
   {#if roll && !photos.length && !all.length}<p class="note">This roll is empty. Load photos with the plus above.</p>{/if}
   {#if offer && model && !choosing}
@@ -212,7 +212,7 @@
   {/if}
   <div class="grid">
     {#each photos as p, k (p.id)}
-      {#snippet tile()}<span class={["cell", !p.keep && "out", choosing && chosen[p.id] && "sel"]} data-id={p.id}><img src={src(p.id, "s", p.rev)} alt="" loading="lazy" />{#if choosing}<i class={["box", chosen[p.id] && "yes"]}>{#if chosen[p.id]}<Icon name="tick" size={18} bold />{/if}</i>{/if}</span><span class="edge"><Num n={k + 1} />{#if !p.keep}left out{:else if roll?.version && changed.has(p.id)}<span class="warm">new</span>{:else if p.own || (!lookKey && !isPlain(p.edit))}edited{:else if lookKey}<span class="faint">roll</span>{/if}</span>{/snippet}
+      {#snippet tile()}<span class={["cell", !p.keep && "out", choosing && chosen[p.id] && "sel"]} data-id={p.id}><img src={src(p.id, "s", p.rev)} alt="" loading="lazy" />{#if choosing}<i class={["box", chosen[p.id] && "yes"]}>{#if chosen[p.id]}<Icon name="tick" size={18} bold />{/if}</i>{/if}</span><span class="edge"><span class="num2"><Num n={k + 1} />{#if /\.dng$/i.test(p.name)}<b>RAW</b>{/if}</span>{#if !p.keep}left out{:else if roll?.version && changed.has(p.id)}<span class="warm">new</span>{:else if p.own || (!lookKey && !isPlain(p.edit))}edited{:else if lookKey}<span class="faint">roll</span>{/if}</span>{/snippet}
       {#if choosing}<button class="tile" aria-label="Frame {k + 1}" aria-pressed={!!chosen[p.id]} onclick={() => (chosen[p.id] ? delete chosen[p.id] : (chosen[p.id] = true))}>{@render tile()}</button>
       {:else}<a href="/r/{id}/{p.id}" onclick={link(`/r/${id}/${p.id}`)} aria-label="Frame {k + 1}{p.keep ? '' : ', left out'}">{@render tile()}</a>{/if}
     {/each}
@@ -240,6 +240,7 @@
 {#if open}<Editor look={roll?.look ? normalize(roll.look) : null} lookSince={roll?.lookSince} {dress} frame={open} list={photos} move={(f) => go(`/r/${id}/${f.id}`, true)} close={leave} {decide} save={(f, e, l) => ((touched[f.id] = true), save(f, e, l))} {history} />{/if}
 
 <style>
+  .num2 { display: inline-flex; align-items: center; gap: 6px; } .num2 b { font-size: 11px; font-weight: 600; color: var(--fg); }
   h2 { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.3; } .used { padding: 20px 0 10px; } .why { font-size: 15px; color: var(--dim); padding-bottom: 14px; }
   .offer { padding: 12px 16px 16px; border-top: 1px solid var(--hair); } .otop { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .otop .text { flex: none; padding: 0; } .offer p { font-size: 14px; color: var(--dim); padding-top: 10px; } .offer :global(.looks) { grid-template-columns: repeat(4, 1fr); max-width: 520px; }
   .tile { display: block; min-width: 0; padding: 0; border: 0; background: none; text-align: left; } .faint { color: var(--faint); }

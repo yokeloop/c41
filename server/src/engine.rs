@@ -332,7 +332,12 @@ fn cubic(t: f32) -> [f32; 4] {
 
 /// Develops `pic` with an edit. `base` is the same picture at the page's size; `pic` may be it.
 /// `edge` is the long side at most, 0 for everything there is.
-pub fn develop(pic: &RgbImage, base: &RgbImage, e: &Edit, film: Option<Film>, edge: u32) -> RgbImage {
+/// What a picture is counted in: 255 steps of a JPEG or 65535 of a RAW.
+pub trait Depth: image::Primitive + Send + Sync + 'static { const TOP: f32; fn f(self) -> f32; }
+impl Depth for u8 { const TOP: f32 = 255.; fn f(self) -> f32 { self as f32 } }
+impl Depth for u16 { const TOP: f32 = 65535.; fn f(self) -> f32 { self as f32 } }
+
+pub fn develop<T: Depth>(pic: &image::ImageBuffer<image::Rgb<T>, Vec<T>>, base: &RgbImage, e: &Edit, film: Option<Film>, edge: u32) -> RgbImage where image::Rgb<T>: image::Pixel<Subpixel = T> {
     let tone = Tone::of(e, base, film);
     let (bw, bh) = (pic.width() as f64, pic.height() as f64);
     let (tw, th) = if e.turn % 2 == 1 { (bh, bw) } else { (bw, bh) };
@@ -353,15 +358,15 @@ pub fn develop(pic: &RgbImage, base: &RgbImage, e: &Edit, film: Option<Film>, ed
     let read = |x: f64, y: f64| -> V {
         let (x0, y0) = (x.floor(), y.floor());
         let (fx, fy) = ((x - x0) as f32, (y - y0) as f32);
-        let g = |i: i64, j: i64| { let o = ((j.clamp(0, ih - 1) * iw + i.clamp(0, iw - 1)) * 3) as usize; [raw[o] as f32, raw[o + 1] as f32, raw[o + 2] as f32] };
-        if fx.min(1. - fx) < 1e-3 && fy.min(1. - fy) < 1e-3 { return g(x.round() as i64, y.round() as i64).map(|v| v / 255.); }
+        let g = |i: i64, j: i64| { let o = ((j.clamp(0, ih - 1) * iw + i.clamp(0, iw - 1)) * 3) as usize; [raw[o].f(), raw[o + 1].f(), raw[o + 2].f()] };
+        if fx.min(1. - fx) < 1e-3 && fy.min(1. - fy) < 1e-3 { return g(x.round() as i64, y.round() as i64).map(|v| v / T::TOP); }
         let (kx, ky) = (cubic(fx), cubic(fy));
         let mut o = [0f32; 3];
         for (j, wy) in ky.iter().enumerate() { for (i, wx) in kx.iter().enumerate() {
             let p = g(x0 as i64 + i as i64 - 1, y0 as i64 + j as i64 - 1);
             for c in 0..3 { o[c] += p[c] * wx * wy; }
         } }
-        o.map(|v| (v / 255.).clamp(0., 1.))
+        o.map(|v| (v / T::TOP).clamp(0., 1.))
     };
     let (vig, grain) = (e.vignette as f32 / 100. * 1.3, e.grain as f32 / 100. * 0.26);
     let long = w.max(h) as f32;

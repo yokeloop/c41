@@ -227,10 +227,10 @@ async fn admitted(app: &App, roll: Uuid, key: &str, name: &str, part: &std::path
         Ok(a) => a,
         Err(e) => {
             let _ = tokio::fs::remove_dir_all(&dir).await;
-            return Err(Fail(StatusCode::UNPROCESSABLE_ENTITY, if e == Bad::TooLarge { "More than 110 megapixels." } else { "Not a JPEG, or a broken one." }));
+            return Err(Fail(StatusCode::UNPROCESSABLE_ENTITY, if e == Bad::TooLarge { "More than 110 megapixels." } else { "Neither a JPEG nor a DNG c41 can read, or a broken one." }));
         }
     };
-    tokio::fs::rename(part, dir.join("original.jpg")).await.map_err(disk)?;
+    tokio::fs::rename(part, dir.join(about.file)).await.map_err(disk)?;
     let made = async {
         let mut tx = app.db.begin().await?;
         // it comes in wearing the look of the roll; a change of that look waits for it or comes first

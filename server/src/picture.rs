@@ -1,4 +1,4 @@
-//! A JPEG as it came: what it says about itself, and the two copies the page shows.
+//! A photo as it came, a JPEG or the DNG of a phone: what it says about itself, and the two copies the page shows.
 use chrono::NaiveDateTime;
 use rayon::prelude::*;
 use image::{DynamicImage, RgbImage, ImageDecoder, ImageReader, codecs::jpeg::JpegEncoder, imageops::FilterType, metadata::Orientation};
@@ -9,11 +9,20 @@ pub const SIZES: [(&str, u32, u8); 2] = [("m", 1600, 85), ("s", 400, 78)];
 /// A frame of more pixels is refused: unpacked it would take the whole memory.
 pub const MAX_PIXELS: u64 = 110_000_000;
 
+/// A picture with all the tones a RAW gives.
+pub type Wide = image::ImageBuffer<image::Rgb<u16>, Vec<u16>>;
+/// The same for a screen.
+pub fn narrow(p: &Wide) -> RgbImage {
+    RgbImage::from_raw(p.width(), p.height(), p.as_raw().par_iter().map(|v| ((*v as u32 + 128) / 257) as u8).collect()).expect("as many")
+}
+
 #[derive(Debug, PartialEq)]
 pub struct About {
     pub width: u32,
     pub height: u32,
     pub taken_at: Option<NaiveDateTime>,
+    /// what the original is called on the disk
+    pub file: &'static str,
 }
 
 #[derive(Debug, PartialEq)]
@@ -99,11 +108,33 @@ pub fn small(pic: &RgbImage, dir: &Path, stem: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// A photo as it was loaded.
+pub enum Original {
+    Jpeg(RgbImage),
+    Raw(Wide),
+}
+impl Original {
+    pub fn read(file: &Path) -> Result<(Self, Option<NaiveDateTime>), Bad> {
+        let mut head = [0; 4];
+        File::open(file).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).map_err(|_| Bad::NotJpeg)?;
+        if crate::raw::is_tiff(&head) {
+            return Ok((Self::Raw(crate::raw::read(file)?), exif(file).1));
+        }
+        read(file).map(|(p, at)| (Self::Jpeg(p), at))
+    }
+    /// The same for a screen: what the page edits on.
+    pub fn plain(&self) -> std::borrow::Cow<'_, RgbImage> {
+        match self { Self::Jpeg(p) => std::borrow::Cow::Borrowed(p), Self::Raw(p) => std::borrow::Cow::Owned(narrow(p)) }
+    }
+}
+
 /// Looks at an original and writes its copies.
 pub fn copies(original: &Path, dir: &Path) -> Result<About, Bad> {
-    let (pic, taken_at) = read(original)?;
+    let (pic, taken_at) = Original::read(original)?;
+    let file = if matches!(pic, Original::Raw(_)) { "original.dng" } else { "original.jpg" };
+    let pic = pic.plain();
     small(&pic, dir, "").map_err(|_| Bad::NotJpeg)?;
-    Ok(About { width: pic.width(), height: pic.height(), taken_at })
+    Ok(About { width: pic.width(), height: pic.height(), taken_at, file })
 }
 
 /// The only thing a finished photo says about itself: when it was taken. No place, no camera.

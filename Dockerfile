@@ -17,7 +17,7 @@ COPY server/migrations ./migrations
 RUN touch src/main.rs src/lib.rs && cargo build --release --locked && cp "$(find target -type f -name c41 -perm -100 | head -1)" /c41
 
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates && adduser -D -u 1000 c41
+RUN apk add --no-cache ca-certificates libraw-tools && adduser -D -u 1000 c41
 COPY --from=server /c41 /usr/local/bin/c41
 COPY --from=web /web/dist /web
 USER c41

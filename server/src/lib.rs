@@ -5,6 +5,7 @@ pub mod edit;
 pub mod engine;
 pub mod people;
 pub mod picture;
+pub mod raw;
 pub mod rolls;
 pub mod studio;
 pub mod telegram;
