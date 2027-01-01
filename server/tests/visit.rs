@@ -35,6 +35,17 @@ async fn people_come_in_and_go_out() {
     assert_eq!(with(&closed, "GET", "/api/me", &a).await.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(with(&closed, "GET", "/api/me", &b).await.status(), StatusCode::OK);
 
+    // a window that keeps no cookies: the key goes in a header, pictures open with a key of their own
+    let bare = json(send(&closed, "POST", "/api/auth/telegram", "", serde_json::json!({ "data": launch(7), "bare": true })).await).await;
+    let (k, view) = (bare["key"].as_str().unwrap(), bare["view"].as_str().unwrap());
+    let head = |path: String, auth: String| { let s = closed.clone(); async move { s.oneshot(Request::get(path).header(header::AUTHORIZATION, auth).body(Body::empty()).unwrap()).await.unwrap().status() } };
+    assert_eq!(head("/api/me".into(), format!("Bearer {k}")).await, StatusCode::OK);
+    assert_eq!(head("/api/me".into(), format!("Bearer {view}")).await, StatusCode::UNAUTHORIZED);
+    let none = "00000000-0000-0000-0000-000000000000";
+    for (path, want) in [(format!("/api/me?k={view}"), 401), (format!("/api/rolls?k={view}"), 401), (format!("/api/photos/{none}/steps?k={view}"), 401), (format!("/api/photos/{none}/s?k={k}"), 401), (format!("/api/photos/{none}/s?k={view}"), 404)] {
+        assert_eq!(with(&closed, "GET", &path, "").await.status().as_u16(), want, "{path}");
+    }
+
     // open sign-up takes anybody; a blocked account is out at once
     let open = site(&db, "open", "");
     let c = sign_in(&open, 8).await;

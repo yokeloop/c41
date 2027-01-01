@@ -49,6 +49,20 @@ pub async fn open_visit(db: &PgPool, user: Uuid) -> sqlx::Result<String> {
     Ok(key)
 }
 
+/// The key that opens pictures only, made of the key of the visit: one cannot go back from it.
+pub fn view_key(key: &str) -> String {
+    hex::encode(digest(&format!("view|{key}")))
+}
+pub async fn allow_view(db: &PgPool, key: &str) -> sqlx::Result<String> {
+    let view = view_key(key);
+    sqlx::query("update sessions set view_hash = $2 where key_hash = $1").bind(digest(key)).bind(digest(&view)).execute(db).await?;
+    Ok(view)
+}
+
+pub async fn viewer(db: &PgPool, view: &str) -> sqlx::Result<Option<(Uuid, String)>> {
+    sqlx::query_as("select u.id, u.name from sessions s join users u on u.id = s.user_id where s.view_hash = $1 and s.expires_at > now() and u.blocked_at is null").bind(digest(view)).fetch_optional(db).await
+}
+
 pub async fn visitor(db: &PgPool, key: &str) -> sqlx::Result<Option<(Uuid, String)>> {
     sqlx::query_as("select u.id, u.name from sessions s join users u on u.id = s.user_id where s.key_hash = $1 and s.expires_at > now() and u.blocked_at is null").bind(digest(key)).fetch_optional(db).await
 }

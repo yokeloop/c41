@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   // A version: watched while it is developed, then looked at and taken away.
   import { away, oneByOne, save, send, zip } from "./away.svelte";
-  import { call, count, day, megabytes, src, wait, type Photo, type Print, type Roll, type Version } from "./api";
+  import { call, count, day, megabytes, pic, src, wait, type Photo, type Print, type Roll, type Version } from "./api";
   import Icon from "./Icon.svelte";
   import Num from "./Num.svelte";
   import { back, go, link, push } from "./route.svelte";
@@ -50,7 +50,7 @@
   const size = $derived(pick.reduce((s, p) => s + p.size, 0));
   const at = $derived(prints.findIndex((p) => p.id === shown));
   const rev = (p: Print) => roll?.photos.find((x) => x.id === p.photo)?.rev ?? 0;
-  const small = (p: Print) => (p.state === "done" ? `/api/prints/${p.id}/s` : src(p.photo, "s", rev(p)));
+  const small = (p: Print) => (p.state === "done" ? pic(`/api/prints/${p.id}/s`) : src(p.photo, "s", rev(p)));
   function tap(p: Print) {
     if (choosing) return void (chosen[p.id] ? delete chosen[p.id] : (chosen[p.id] = true));
     if (p.state !== "done") return;
@@ -114,7 +114,7 @@
   <div class="view" role="dialog" aria-label="Frame {at + 1}">
     <div class="top">{#if !inTelegram}<button class="ic" aria-label="Close" onclick={() => back("")}><Icon name="cross" /></button>{/if}<span class="title small"><Num n={at + 1} /> {p.width} × {p.height}</span><button class="ic" aria-label="Save to this device" disabled={away.busy} onclick={() => save([p])}><Icon name="down" /></button><button class="ic" aria-label="Send to Telegram" disabled={away.busy} onclick={() => send([p])}><Icon name="send" /></button></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="pic" ontouchstart={down} ontouchend={up}>{#key p.id}<img src="/api/prints/{p.id}/m" alt="Frame {at + 1}, {p.name}" style:background-image="url(/api/prints/{p.id}/s)" style:aspect-ratio="{p.width}/{p.height}" />{/key}</div>
+    <div class="pic" ontouchstart={down} ontouchend={up}>{#key p.id}<img src={pic(`/api/prints/${p.id}/m`)} alt="Frame {at + 1}, {p.name}" style:background-image="url({pic(`/api/prints/${p.id}/s`)})" style:aspect-ratio="{p.width}/{p.height}" />{/key}</div>
     <div class="top between"><button class="ic" aria-label="The frame before" disabled={at === 0} onclick={() => turn(-1)}><Icon name="back" /></button><button class="ic" aria-label="The next frame" disabled={at === prints.length - 1} onclick={() => turn(1)}><Icon name="next" /></button></div>
   </div>
 {/if}

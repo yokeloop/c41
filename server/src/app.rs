@@ -73,9 +73,25 @@ impl FromRequestParts<App> for Visitor {
     type Rejection = Fail;
     async fn from_request_parts(p: &mut Parts, app: &App) -> Result<Self, Fail> {
         let out = Fail(StatusCode::UNAUTHORIZED, "Sign in first.");
-        let Some(key) = cookie(&p.headers) else { return Err(out) };
-        people::visitor(&app.db, key).await?.map(|(id, name)| Visitor { id, name }).ok_or(out)
+        let bearer = p.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
+        let found = if let Some(key) = bearer.or_else(|| cookie(&p.headers)) {
+            people::visitor(&app.db, key).await?
+        } else if let Some(k) = view_of(p) {
+            people::viewer(&app.db, &k).await?
+        } else {
+            None
+        };
+        found.map(|(id, name)| Visitor { id, name }).ok_or(out)
     }
+}
+
+/// `?k=` opens pictures and nothing else: an address is seen in more places than a header.
+fn view_of(p: &Parts) -> Option<String> {
+    let path = p.uri.path();
+    if p.method != axum::http::Method::GET || !(path.starts_with("/api/photos/") || path.starts_with("/api/prints/")) || path.ends_with("/steps") {
+        return None;
+    }
+    url::form_urlencoded::parse(p.uri.query()?.as_bytes()).find(|(k, _)| k == "k").map(|(_, v)| v.into_owned())
 }
 
 async fn healthz(State(app): State<App>) -> Result<&'static str, Fail> {
@@ -86,6 +102,9 @@ async fn healthz(State(app): State<App>) -> Result<&'static str, Fail> {
 #[derive(Deserialize)]
 struct Launch {
     data: String,
+    /// the cookie did not hold: give the key to the page
+    #[serde(default)]
+    bare: bool,
 }
 
 async fn sign_in_telegram(State(app): State<App>, Json(l): Json<Launch>) -> Result<Response, Fail> {
@@ -94,6 +113,10 @@ async fn sign_in_telegram(State(app): State<App>, Json(l): Json<Launch>) -> Resu
     match people::enter(&app.db, &app.cfg.signup, "telegram", &u.id.to_string(), &u.name()).await? {
         Entry::In(id) => {
             let key = people::open_visit(&app.db, id).await?;
+            if l.bare {
+                let view = people::allow_view(&app.db, &key).await?;
+                return Ok(([(header::CACHE_CONTROL, "no-store")], Json(json!({ "key": key, "view": view }))).into_response());
+            }
             Ok((set_cookie(&key, people::VISIT_DAYS as i64 * 86400), StatusCode::NO_CONTENT).into_response())
         }
         Entry::Closed => Err(Fail(StatusCode::FORBIDDEN, "c41 is not open to everybody yet.")),

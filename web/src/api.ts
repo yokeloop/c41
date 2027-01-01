@@ -1,6 +1,12 @@
 import type { Edit } from "./ed/edit";
 import type { Frame } from "./ed/types";
 
+// Some of Telegram's windows keep no cookies: then the page holds the key of the visit itself, for
+// as long as it is open, and the addresses of pictures carry a second key that opens only them.
+let key = "", view = "";
+export const bare = (k: string, v: string) => ((key = k), (view = v));
+export const pic = (path: string) => (view ? `${path}${path.includes("?") ? "&" : "?"}k=${view}` : path);
+
 export class Refusal extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -9,7 +15,7 @@ export async function call<T = void>(method: string, path: string, body?: unknow
   const raw = body instanceof Blob;
   let r: Response;
   try {
-    r = await fetch(path, { method, body: raw ? body : body === undefined ? undefined : JSON.stringify(body), headers: body === undefined || raw ? {} : { "content-type": "application/json" } });
+    r = await fetch(path, { method, body: raw ? body : body === undefined ? undefined : JSON.stringify(body), headers: { ...(key && { authorization: `Bearer ${key}` }), ...(body !== undefined && !raw && { "content-type": "application/json" }) } });
   } catch {
     throw new Refusal(0, "No connection to c41.");
   }
@@ -28,7 +34,7 @@ export interface Version { n: number; done: boolean; at: number | null; prints: 
 
 export const frameOf = (p: Photo): Frame => ({ id: p.id, name: p.name, w: p.width, h: p.height, keep: p.keep, edit: p.edit, rev: p.rev, since: p.since });
 /** A copy of a photo; with the number of its edit, the photo as the edit leaves it. */
-export const src = (id: string, size: "s" | "m", rev = 0) => (rev ? `/api/photos/${id}/now/${size}?r=${rev}` : `/api/photos/${id}/${size}`);
+export const src = (id: string, size: "s" | "m", rev = 0) => pic(rev ? `/api/photos/${id}/now/${size}?r=${rev}` : `/api/photos/${id}/${size}`);
 export const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 export const day = (at: number) => { const d = new Date(at * 1000); return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" }); };
 export const megabytes = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);

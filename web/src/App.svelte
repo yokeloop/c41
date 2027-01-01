@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { bare, call, type Refusal } from "./api";
   import About from "./About.svelte";
   import Account from "./Account.svelte";
   import Privacy from "./Privacy.svelte";
@@ -17,28 +18,33 @@
   const path = $derived(route.path.split("/"));
 
   async function look(): Promise<boolean> {
-    const r = await fetch("/api/me");
-    if (r.status === 401) return false;
-    if (!r.ok) throw new Error();
-    me = await r.json();
-    return true;
+    try {
+      me = await call<Me>("GET", "/api/me");
+      return true;
+    } catch (e) {
+      if ((e as Refusal).status === 401) return false;
+      throw e;
+    }
   }
   async function enter() {
     waiting = true;
     error = "";
     try {
+      if (await look() || !launchData) return;
+      await call("POST", "/api/auth/telegram", { data: launchData });
       if (await look()) return;
-      if (!launchData) return;
-      const r = await fetch("/api/auth/telegram", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ data: launchData }) });
-      if (!r.ok) error = (await r.json()).error;
-      else if (!(await look())) error = "The visit did not hold: cookies may be switched off.";
-    } catch {
-      error = "No connection to c41.";
+      // the cookie did not hold: the page keeps the key itself
+      const k = await call<{ key: string; view: string }>("POST", "/api/auth/telegram", { data: launchData, bare: true });
+      bare(k.key, k.view);
+      if (!(await look())) error = "The visit did not hold. Close c41 and open it again.";
+    } catch (e) {
+      error = (e as Error).message;
     } finally {
       waiting = false;
     }
   }
   function gone() {
+    bare("", "");
     me = null;
     go("/", true);
   }

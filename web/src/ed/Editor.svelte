@@ -86,7 +86,9 @@
   let shown = $state({ w: 0, h: 0 });
   // what the photographer moves on every frame stands open, the rest is folded
   const PANELS = "grain-panels-3";
-  let open = $state<Record<string, boolean>>({ light: true, color: true, effects: true, curve: false, mixer: false, calib: false, ...JSON.parse(localStorage.getItem(PANELS) || "{}") });
+  // a window that keeps nothing has no store either
+  function panels(): Record<string, boolean> { try { return JSON.parse(localStorage.getItem(PANELS) || "{}"); } catch { return {}; } }
+  let open = $state<Record<string, boolean>>({ light: true, color: true, effects: true, curve: false, mixer: false, calib: false, ...panels() });
   let rightTab = $state<"adjust" | "filters" | "presets">("adjust");
   // no room for the left panel: its presets become a tab on the right
   let narrow = $state(innerWidth <= 1180);
@@ -400,7 +402,7 @@
   }
   function fold(s: string) {
     open[s] = !open[s];
-    localStorage.setItem(PANELS, JSON.stringify(open));
+    try { localStorage.setItem(PANELS, JSON.stringify(open)); } catch {}
   }
   let ending = true;
   function openCrop() {
