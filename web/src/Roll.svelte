@@ -1,6 +1,7 @@
 <script lang="ts">
   // A roll as it stands now: loading, choosing, editing, and the way to its next version.
-  import { call, count, frameOf, src, type Photo, type Roll } from "./api";
+  import { ask, call, count, frameOf, src, type Photo, type Roll } from "./api";
+  import { ready, roomy } from "./app.svelte";
   import Editor from "./ed/Editor.svelte";
   import { isPlain } from "./ed/edit";
   import type { Frame, Step } from "./ed/types";
@@ -8,21 +9,34 @@
   import { active, clear, load, loading, onLanded } from "./load.svelte";
   import Num from "./Num.svelte";
   import { back, go, link } from "./route.svelte";
-  import { save, saves, settled } from "./saves.svelte";
+  import { keep as keepOf, over as overlay, save, saves, settled } from "./saves.svelte";
+  import { forgetPictures } from "./store";
   import { inTelegram } from "./telegram";
   let { id, photo }: { id: string; photo: string } = $props();
   let roll = $state<Roll | null>(null);
-  let error = $state("");
+  let error = $state(""), old = $state(false);
   let asking = $state<"" | "develop" | "delete" | "more">("");
   let busy = $state(false);
   async function look() {
+    const asked = performance.now();
     try {
-      const r = await call<Omit<Roll, "photos"> & { photos: Photo[] }>("GET", `/api/rolls/${id}`);
-      roll = { ...r, photos: r.photos.map(frameOf) };
+      const { data: r, kept } = await ask<Omit<Roll, "photos"> & { photos: Photo[] }>("GET", `/api/rolls/${id}`);
+      const now: Roll = $state({ ...r, photos: r.photos.map(frameOf) });
+      overlay(now.photos, kept, asked);
+      roll = now;
+      old = kept;
+      // the list a device remembers knows this roll as well
+      if (!kept && navigator.serviceWorker?.controller) call("GET", "/api/rolls").catch(() => {});
       error = "";
     } catch (e) { error = (e as Error).message; }
   }
-  $effect(() => void look());
+  let here = true;
+  const online = () => old && look();
+  $effect(() => {
+    look().then(() => ready(() => (roomy() ? (roll?.photos ?? []).map((p) => src(p.id, "m")) : []), () => here));
+    addEventListener("online", online);
+    return () => ((here = false), removeEventListener("online", online));
+  });
 
   const items = $derived(loading.items[id] ?? []);
   const over = $derived(items.length > 0 && !active(id));
@@ -39,11 +53,11 @@
   // what differs from the last version: the server's word, and what was touched since
   let touched = $state<Record<string, true>>({});
   const changed = $derived(new Set([...(roll?.changed ?? []), ...Object.keys(touched)]));
-  async function decide(p: Frame, keep: boolean) {
+  function decide(p: Frame, keep: boolean) {
     if (p.keep === keep) return;
     p.keep = keep;
     touched[p.id] = true;
-    try { await call("PATCH", `/api/photos/${p.id}`, { keep }); } catch (e) { p.keep = !keep; error = (e as Error).message; }
+    keepOf(p);
   }
   const history = (p: string) => settled().then(() => call<Step[]>("GET", `/api/photos/${p}/steps`));
   function leave() {
@@ -60,7 +74,7 @@
     busy = false;
   }
   async function remove() {
-    try { await call("DELETE", `/api/rolls/${id}`); clear(id); go("/", true); } catch (e) { error = (e as Error).message; asking = ""; }
+    try { await call("DELETE", `/api/rolls/${id}`); clear(id); await forgetPictures(); go("/", true); } catch (e) { error = (e as Error).message; asking = ""; }
   }
   async function rename(e: Event) {
     const name = (e.currentTarget as HTMLInputElement).value.trim();
@@ -84,6 +98,7 @@
 </header>
 <main>
   {#if asking === "more" && roll}<label class="name">Name of the roll<input type="text" maxlength="120" value={roll.name} onchange={rename} autocomplete="off" /></label><button class="item" onclick={() => (asking = "delete")}><Icon name="bin" size={22} /><span>Delete the roll</span><small></small></button>{/if}
+  {#if old && !error && !saves.error}<p class="note" role="status">No connection. You can edit what this device remembers; edits go out when it is back.</p>{/if}
   {#if error || saves.error}<p class="note" role="alert">{error || saves.error} {#if error}<button class="link" onclick={look}>Try again</button>{/if}</p>{/if}
   {#if roll && (roll.versions.length || roll.going)}
     <nav class="tabs" aria-label="Versions">
@@ -93,7 +108,7 @@
     </nav>
   {/if}
   {#if items.length && !over}
-    <div class="load" role="status"><h1>Loading {Math.min(done + 1, items.length)} of {items.length}</h1><div class="bar"><div style:transform="scaleX({share})"></div></div><p>{loading.offline ? "No connection. Loading goes on by itself when it is back." : "Keep c41 open. You can already edit what has loaded."}</p></div>
+    <div class="load" role="status"><h1>Loading {Math.min(done + 1, items.length)} of {items.length}</h1><div class="bar"><div style:transform="scaleX({share})"></div></div><p>{loading.offline ? "No connection. Loading goes on by itself when it is back." : "Keep c41 open. You can already edit what has loaded. If it closes, loading goes on when you open it again."}</p></div>
   {/if}
   {#if bad.length}<div class="note" role="alert"><b>{count(bad.length, "file")} did not load</b>{#each bad as b (b.key)}<br />{b.name}: {b.error}{/each}{#if over} <br /><button class="link" onclick={() => clear(id)}>Close</button>{/if}</div>{/if}
   {#if roll && !photos.length && !items.length}<p class="note">This roll is empty. Load photos with the plus above.</p>{/if}

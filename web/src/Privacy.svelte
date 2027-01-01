@@ -14,6 +14,7 @@
     <li>The photos you load, exactly as they came. What a camera wrote into them, such as the place, stays in these originals.</li>
     <li>Your edits and their history, your rolls and the finished photos.</li>
     <li>One cookie that keeps you signed in for 60 days. There are no others, no advertising and no counters of visits.</li>
+    <li>In a browser and in the installed app: small copies of the photos you have looked at, and edits and files on their way, on your own device. Signing out removes them from it.</li>
   </ul>
   <h2>Who sees it</h2>
   <p>Only you, in the app. The person who runs the server can technically reach what lies on it. Photos are not handed to anybody, not used to train anything and not published. What goes through the chat with the bot also goes through Telegram, under its own rules.</p>

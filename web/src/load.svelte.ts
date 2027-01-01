@@ -1,6 +1,8 @@
 // Loading: files go two at a time in pieces of 2 MB. When the connection drops, a file goes on
-// from the piece the server has; the same file chosen again after a reload does too.
-import { call, Refusal, type Photo } from "./api";
+// from the piece the server has. Until it is there it also lies on the device, so loading goes on
+// after c41 was closed.
+import { call, pause, Refusal, type Photo } from "./api";
+import { all, drop, put, safe } from "./store";
 
 const PIECE = 2 << 20;
 export interface Item { key: string; name: string; size: number; sent: number; state: "wait" | "go" | "done" | "bad"; error: string; photo: Photo | null }
@@ -12,13 +14,7 @@ let busy = 0;
 let landed: (roll: string, p: Photo) => void = () => {};
 export const onLanded = (f: typeof landed) => (landed = f);
 
-const pause = (ms: number) => new Promise<void>((ok) => {
-  const end = () => (clearTimeout(t), removeEventListener("online", end), ok());
-  const t = setTimeout(end, ms);
-  addEventListener("online", end);
-});
-
-export function load(roll: string, files: Iterable<File>): void {
+export function load(roll: string, files: Iterable<File>, kept = false): void {
   loading.items[roll] ??= [];
   const list = loading.items[roll]; // read back: what was just assigned is not watched, this is
   for (const file of files) {
@@ -27,21 +23,40 @@ export function load(roll: string, files: Iterable<File>): void {
     const old = list.findIndex((i) => i.key === key);
     if (old >= 0) list.splice(old, 1);
     list.push({ key, name: file.name, size: file.size, sent: 0, state: "wait", error: "", photo: null });
-    queue.push({ roll, file, item: list[list.length - 1] });
+    const item = list[list.length - 1];
+    queue.push({ roll, file, item });
+    if (!kept) put("files", () => (item.state === "wait" || item.state === "go" ? { id: `${roll}|${key}`, roll, file } : null));
   }
   next();
 }
+/** What was on its way when c41 was closed. */
+export async function resume(): Promise<void> {
+  for (const f of await all<{ roll: string; file: File }>("files")) load(f.roll, [f.file], true);
+}
 /** Forget what has landed and what was refused, once everything is over. */
 export const clear = (roll: string) => delete loading.items[roll];
-export const active = (roll: string) => (loading.items[roll] ?? []).some((i) => i.state === "wait" || i.state === "go");
+const going = (i: Item) => i.state === "wait" || i.state === "go";
+/** Whether this roll, or any, is loading. */
+export const active = (roll?: string) => (roll ? (loading.items[roll] ?? []) : Object.values(loading.items).flat()).some(going);
 const anything = () => busy > 0 || queue.length > 0;
-addEventListener("beforeunload", (e) => anything() && e.preventDefault());
+addEventListener("beforeunload", (e) => anything() && !safe() && e.preventDefault());
+
+// the screen stays on while photos load: a phone that falls asleep stops them
+let light: WakeLockSentinel | null = null;
+async function shine() {
+  if (!anything()) return void (light?.release(), (light = null));
+  if (document.hidden || (light && !light.released)) return;
+  light = await navigator.wakeLock?.request("screen").catch(() => null) ?? null;
+}
+document.addEventListener("visibilitychange", shine);
 
 function next(): void {
   while (busy < 2 && queue.length) {
     busy++;
-    send(queue.shift()!).finally(() => (busy--, next()));
+    const job = queue.shift()!;
+    send(job).finally(() => (busy--, drop("files", `${job.roll}|${job.item.key}`), next()));
   }
+  shine();
 }
 
 async function send({ roll, file, item }: Job): Promise<void> {

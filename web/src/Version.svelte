@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   // A version: watched while it is developed, then looked at and taken away.
-  import { away, oneByOne, save, send, zip } from "./away.svelte";
+  import { away, canShare, oneByOne, save, send, share, waits, zip } from "./away.svelte";
   import { call, count, day, megabytes, pic, src, wait, type Photo, type Print, type Roll, type Version } from "./api";
   import Icon from "./Icon.svelte";
   import Num from "./Num.svelte";
@@ -103,6 +103,7 @@
 {:else if v}
   <footer class="acts">
     {#if pick.length && oneByOne(pick.length)}<button class="item" disabled={away.busy} onclick={() => save(pick)}><Icon name="down" /><span>Save to this device</span><small>{count(pick.length, "photo")}</small></button>{/if}
+    {#if canShare(pick)}<button class="item" disabled={away.busy} onclick={() => share(pick, true)}><Icon name="share" /><span>Share</span><small class={{ warm: waits(pick) }}>{waits(pick) ? "ready, press once more" : "to another app"}</small></button>{/if}
     <button class="item" disabled={away.busy || !pick.length} onclick={() => send(pick)}><Icon name="send" /><span>Send to Telegram</span><small>as files</small></button>
     {#if pick.length !== 1}<button class="item" disabled={away.busy || !pick.length} onclick={() => zip(pick)}><Icon name="zip" /><span>Download as ZIP</span><small>{pick.length ? megabytes(size) : ""}</small></button>{/if}
   </footer>
@@ -112,7 +113,7 @@
 {#if at >= 0}
   {const p = $derived(prints[at])}
   <div class="view" role="dialog" aria-label="Frame {at + 1}">
-    <div class="top">{#if !inTelegram}<button class="ic" aria-label="Close" onclick={() => back("")}><Icon name="cross" /></button>{/if}<span class="title small"><Num n={at + 1} /> {p.width} × {p.height}</span><button class="ic" aria-label="Save to this device" disabled={away.busy} onclick={() => save([p])}><Icon name="down" /></button><button class="ic" aria-label="Send to Telegram" disabled={away.busy} onclick={() => send([p])}><Icon name="send" /></button></div>
+    <div class="top">{#if !inTelegram}<button class="ic" aria-label="Close" onclick={() => back("")}><Icon name="cross" /></button>{/if}<span class="title small"><Num n={at + 1} /> {p.width} × {p.height}</span><button class="ic" aria-label="Save to this device" disabled={away.busy} onclick={() => save([p])}><Icon name="down" /></button>{#if canShare([p])}<button class="ic" aria-label="Share" disabled={away.busy} onclick={() => share([p])}><Icon name="share" /></button>{/if}<button class="ic" aria-label="Send to Telegram" disabled={away.busy} onclick={() => send([p])}><Icon name="send" /></button></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="pic" ontouchstart={down} ontouchend={up}>{#key p.id}<img src={pic(`/api/prints/${p.id}/m`)} alt="Frame {at + 1}, {p.name}" style:background-image="url({pic(`/api/prints/${p.id}/s`)})" style:aspect-ratio="{p.width}/{p.height}" />{/key}</div>
     <div class="top between"><button class="ic" aria-label="The frame before" disabled={at === 0} onclick={() => turn(-1)}><Icon name="back" /></button><button class="ic" aria-label="The next frame" disabled={at === prints.length - 1} onclick={() => turn(1)}><Icon name="next" /></button></div>
@@ -122,6 +123,7 @@
 <style>
   .title b { display: block; font-size: 16px; line-height: 20px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .title small { font-size: 13px; line-height: 17px; font-weight: 400; color: var(--dim); }
   .say { padding: 4px 16px 14px; } .say h1 { font-size: 26px; } .say p { color: var(--dim); }
+  .item small.warm { color: var(--acc); }
   .tile { display: block; min-width: 0; padding: 0; border: 0; background: none; text-align: left; }
   .sel { outline: 3px solid var(--acc); outline-offset: -3px; } .cell.sel img { opacity: .8; }
   .box { position: absolute; right: 8px; top: 8px; width: 28px; height: 28px; border-radius: 14px; display: grid; place-items: center; border: 2px solid var(--fg); background: rgba(0, 0, 0, .45); } .box.yes { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }

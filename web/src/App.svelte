@@ -8,7 +8,12 @@
   import Rolls from "./Rolls.svelte";
   import SignIn from "./SignIn.svelte";
   import Version from "./Version.svelte";
+  import Share from "./Share.svelte";
+  import { films, stay } from "./app.svelte";
+  import { resume as resumeLoading } from "./load.svelte";
   import { go, route } from "./route.svelte";
+  import { forget, resume as resumeSaves } from "./saves.svelte";
+  import { firstWindow, forgetAll, whose } from "./store";
   import { launchData } from "./telegram";
 
   type Me = { id: string; name: string };
@@ -19,12 +24,22 @@
 
   async function look(): Promise<boolean> {
     try {
-      me = await call<Me>("GET", "/api/me");
+      const who = await call<Me>("GET", "/api/me");
+      whose(who.id);
+      // before any roll is shown: what was done here and the server has not heard
+      if (await firstWindow()) await resumeSaves();
+      me = who;
+      resumeFiles();
       return true;
     } catch (e) {
       if ((e as Refusal).status === 401) return false;
       throw e;
     }
+  }
+  async function resumeFiles() {
+    if (await firstWindow()) await resumeLoading();
+    stay();
+    films();
   }
   async function enter() {
     waiting = true;
@@ -45,14 +60,16 @@
   }
   function gone() {
     bare("", "");
-    me = null;
-    go("/", true);
+    forget();
+    // a fresh page: nothing of this visit goes on in it
+    forgetAll().finally(() => (launchData ? ((me = null), go("/", true)) : location.replace("/")));
   }
   enter();
 </script>
 
 {#if me}
   {#if path[1] === "new"}<NewRoll />
+  {:else if path[1] === "share"}<Share />
   {:else if path[1] === "account"}<Account {gone} />
   {:else if path[1] === "about"}<About />
   {:else if path[1] === "privacy"}<Privacy />

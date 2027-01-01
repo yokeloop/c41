@@ -1,8 +1,9 @@
 <script lang="ts">
   import { call, megabytes } from "./api";
+  import { app, install } from "./app.svelte";
   import Icon from "./Icon.svelte";
   import { back, link } from "./route.svelte";
-  import { inTelegram } from "./telegram";
+  import { inTelegram, outside } from "./telegram";
   let { gone }: { gone: () => void } = $props();
   let a = $state<{ name: string; room: number; used: number } | null>(null);
   let error = $state(""), asking = $state(false);
@@ -18,6 +19,7 @@
     <p class="note">{a.name}, signed in through Telegram</p>
     <h2>Storage</h2>
     <div class="note"><div class="bar"><div style:width="{Math.min(100, (a.used / a.room) * 100)}%"></div></div>{megabytes(a.used)} of {megabytes(a.room)}, originals and finished photos</div>
+    {#if app.ask}<button class="item" onclick={install}><span>Install c41</span><small>as an app</small></button>{:else if inTelegram}<button class="item" onclick={outside}><span>Open in the browser</span><small>to install as an app</small></button>{/if}
     {#if !inTelegram}<button class="item" onclick={act("POST", "/api/auth/out")}><span>Sign out</span><small></small></button>{/if}
     <button class="item" onclick={act("POST", "/api/auth/out-everywhere")}><span>Sign out on all devices</span><small></small></button>
     <a class="item" href="/about" onclick={link("/about")}><span>About and credits</span><Icon name="next" size={20} /></a>

@@ -49,6 +49,8 @@ export function settle(): void {
 /** Telegram's own Back: there while there is somewhere to go back to. */
 export const backButton = (on: boolean) => tell("web_app_setup_back_button", { is_visible: on });
 export const onBack = (f: () => void) => void hears.set("back_button_pressed", f);
+/** The same page in the phone's browser, where it can be installed. */
+export const outside = () => tell("web_app_open_link", { url: `${location.origin}/` });
 /** Telegram's own download of a file (Bot API 8.0); an older app opens the address in the browser. */
 export function download(url: string, name: string): void {
   if (parseFloat(launch.get("tgWebAppVersion") ?? "0") >= 8) tell("web_app_request_file_download", { url, file_name: name });

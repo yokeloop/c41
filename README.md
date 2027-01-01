@@ -8,6 +8,7 @@ Open [@c41app](https://t.me/c41app) in Telegram or the page in a browser, load p
 |---|---|
 | Server: accounts, rolls, developing, the bot | `server/`, Rust (axum, sqlx, rayon), Postgres |
 | Page with the editor | `web/`, Svelte 5, WebGL2 |
+| The installed app | `web/sw.js`, `web/public/app.webmanifest`: the page, the films and copies of photos kept on the device, editing without a connection, Share from the gallery |
 | The engine, twice | `web/src/ed/gl` draws the edit under the finger, `server/src/engine.rs` makes the finished photo; on the same copy they differ by about one level of 255, which is JPEG's own noise |
 | Films | `web/public/films`, 103 tables, a licence in each folder |
 | The bot's avatar | `brand/`, drawn by `brand/make.py` |

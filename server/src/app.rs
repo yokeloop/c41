@@ -180,6 +180,8 @@ pub fn router(app: App) -> Router {
     let page = ServeDir::new(dir).fallback(ServeFile::new(format!("{dir}/index.html")));
     let fixed = |n: &'static str, v: &'static str| SetResponseHeaderLayer::if_not_present(HeaderName::from_static(n), HeaderValue::from_static(v));
     Router::new()
+        // the installed app catches this itself; a phone that lost its part of c41 is led on
+        .route("/share", post(|| async { axum::response::Redirect::to("/share") }).get_service(ServeFile::new(format!("{dir}/index.html"))))
         .route("/healthz", get(healthz))
         .route("/api/auth/telegram", post(sign_in_telegram))
         .route("/api/auth/out", post(sign_out))

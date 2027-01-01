@@ -11,7 +11,9 @@ export class Refusal extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 /** A call to the server; a refusal carries the server's own words. */
-export async function call<T = void>(method: string, path: string, body?: unknown): Promise<T> {
+export const call = async <T = void>(method: string, path: string, body?: unknown): Promise<T> => (await ask<T>(method, path, body)).data;
+/** The same; `kept` says that the server was out of reach and this is its last answer, kept on the device. */
+export async function ask<T>(method: string, path: string, body?: unknown): Promise<{ data: T; kept: boolean }> {
   const raw = body instanceof Blob;
   let r: Response;
   try {
@@ -23,7 +25,7 @@ export async function call<T = void>(method: string, path: string, body?: unknow
   let data: any = {};
   try { data = text ? JSON.parse(text) : {}; } catch {}
   if (!r.ok && r.status !== 409) throw new Refusal(r.status, data.error ?? "Something broke on our side. Try again.");
-  return data as T;
+  return { data, kept: r.headers.has("x-c41-kept") };
 }
 
 export interface Photo { id: string; name: string; width: number; height: number; keep: boolean; size: number; edit: Edit | null; rev: number; since: string | null }
@@ -38,4 +40,10 @@ export const src = (id: string, size: "s" | "m", rev = 0) => pic(rev ? `/api/pho
 export const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 export const day = (at: number) => { const d = new Date(at * 1000); return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" }); };
 export const megabytes = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
+/** Waits, but not longer than until the connection is back. */
+export const pause = (ms: number) => new Promise<void>((ok) => {
+  const end = () => (clearTimeout(t), removeEventListener("online", end), ok());
+  const t = setTimeout(end, ms);
+  addEventListener("online", end);
+});
 export const wait = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));

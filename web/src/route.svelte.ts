@@ -2,8 +2,11 @@ import { backButton, onBack } from "./telegram";
 // "/", "/new", "/account", "/about", "/r/<roll>", "/r/<roll>/<photo>", "/r/<roll>/v/<version>"
 export const route = $state({ path: location.pathname });
 let depth = 0;
+/** Whether a newer c41 waits to be taken. */
+export const renewal = { due: () => false };
 const show = () => ((route.path = location.pathname), backButton(route.path !== "/"));
 export function go(path: string, replace = false): void {
+  if (!replace && renewal.due()) return location.assign(path);
   if (!replace) depth++;
   history[replace ? "replaceState" : "pushState"](null, "", path);
   show();
