@@ -53,7 +53,9 @@ pub fn launch_user(init_data: &str, bot_token: &str, now: i64) -> Option<TgUser>
     serde_json::from_str(get("user")?).ok()
 }
 
-const HELP: &str = "1. Load a roll: choose JPEGs in the app, or send them here as files, up to 20 MB each.\n2. Edit: light, colour, crop, 103 films. Leave out what you do not need.\n3. Develop: the finished photos are made in full size, and you may close the app.\n4. Take them: one by one, as a ZIP, or into this chat.\n\nEdit on and develop again at any time: only what has changed is made anew, and the earlier version stays.";
+const HELP: &str = "1. Load a roll: choose JPEG or DNG photos in the app, or send them here as files, up to 20 MB each. A JPEG and a DNG of one shot become one photo.\n2. Edit: light, colour, crop, 103 films. Leave out what you do not need. Give a look you like to the whole roll.\n3. Develop: the finished photos are made in full size, and you may close the app.\n4. Take them: one by one, as a ZIP, or into this chat.\n\nEdit on and develop again at any time: only what has changed is made anew, and the earlier version stays.\n\nc41 is also an app for your phone: /app";
+/// How to put the site on the phone. `%` is its address.
+const APP: &str = "c41 is also a site you can install as an app. Your rolls are the same there and here.\n\nAndroid:\n1. Open % in Chrome. If it opens inside Telegram, choose Open in Chrome in the menu of that window.\n2. Press Continue with Telegram: the page shows a number, press the same one in this chat.\n3. Press Install above your rolls, or Install app in Chrome's menu.\n\niPhone: open % in Safari, press Share, then Add to Home Screen.\n\nWhat the app adds:\n• on Android, Share in your gallery sends photos straight into a roll\n• finished photos go to any other app, up to 10 at a time\n• it opens at once, and rolls you have opened can be edited without a connection\n• loading that broke off goes on when you open it again";
 /// The profile: 120 characters, and what an empty chat shows, 512.
 const ABOUT: &str = "Edit photos like film: load a roll, pick a film, develop, take full-size JPEGs. Free and open source.";
 const DESCRIPTION: &str = "c41 is a small film lab for the photos of your phone or a small camera.\n\nLoad a roll. Edit it with light, colour, crop, grain and 103 films. Press Develop and take the finished photos in full size: to your phone, as a ZIP or right into this chat.\n\nThe originals are never changed, and every version stays.\n\nFree and open source: github.com/yokeloop/c41";
@@ -74,6 +76,12 @@ pub fn answer(update: &Value, allowed: bool, public_url: &str) -> Option<Value> 
     if word == "/privacy" {
         return Some(json!({ "method": "sendMessage", "chat_id": chat, "text": format!("What c41 keeps and how to delete it: {public_url}/privacy") }));
     }
+    if word == "/app" && allowed {
+        return Some(json!({
+            "method": "sendMessage", "chat_id": chat, "text": APP.replace('%', public_url), "link_preview_options": { "is_disabled": true },
+            "reply_markup": { "inline_keyboard": [[{ "text": "Open the site", "url": public_url }]] },
+        }));
+    }
     Some(if allowed {
         match word {
             "/new" => say("Choose the photos for a new roll in the app, or just send them here as files.", "New roll", "/new"),
@@ -91,7 +99,7 @@ pub async fn register(api: &str, token: &str, public_url: &str, secret: &str) ->
     for (method, body) in [
         ("setWebhook", json!({ "url": format!("{public_url}/bot/webhook"), "secret_token": secret, "allowed_updates": ["message", "callback_query"] })),
         ("setChatMenuButton", json!({ "menu_button": { "type": "web_app", "text": "Open", "web_app": { "url": public_url } } })),
-        ("setMyCommands", json!({ "commands": [{ "command": "start", "description": "Open c41" }, { "command": "new", "description": "Start a new roll" }, { "command": "help", "description": "How it works" }, { "command": "privacy", "description": "What is kept and how to delete it" }] })),
+        ("setMyCommands", json!({ "commands": [{ "command": "start", "description": "Open c41" }, { "command": "new", "description": "Start a new roll" }, { "command": "app", "description": "Put c41 on your phone as an app" }, { "command": "help", "description": "How it works" }, { "command": "privacy", "description": "What is kept and how to delete it" }] })),
     ] {
         // the address holds the key: an error must not carry it into the log
         let r: Value = http.post(format!("{api}/bot{token}/{method}")).json(&body).send().await.map_err(|e| e.without_url())?.json().await.map_err(|e| e.without_url())?;
@@ -151,6 +159,11 @@ pub mod tests {
     fn a_command_opens_its_screen() {
         let m = |t: &str, a| answer(&json!({ "message": { "chat": { "id": 5, "type": "private" }, "text": t } }), a, "https://x").unwrap();
         assert_eq!(m("/new", true)["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"], "https://x/new");
+        // the site opens in a browser, not in Telegram's own window: only there it can be installed
+        let app = m("/app", true);
+        assert_eq!(app["reply_markup"]["inline_keyboard"][0][0]["url"], "https://x");
+        assert!(app["text"].as_str().unwrap().contains("Open https://x in Chrome") && !app["text"].as_str().unwrap().contains('%'));
+        assert!(m("/app", false).get("reply_markup").is_none());
         assert!(m("/privacy", false)["text"].as_str().unwrap().contains("https://x/privacy"));
     }
 
