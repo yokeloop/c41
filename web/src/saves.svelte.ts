@@ -7,7 +7,7 @@ import { all, drop, put, safe } from "./store";
 
 interface Job { method: string; path: string; body: object }
 /** A photo as it was left here, and what the server has not heard yet. */
-interface Left { id: string; edit: Edit | null; keep: boolean; since: string | null; rev: number; line: Job[] }
+interface Left { id: string; edit: Edit | null; keep: boolean; since: string | null; own: boolean; rev: number; line: Job[] }
 const left = new Map<string, Left & { heard: number; running: boolean }>();
 const frames = new Map<string, Frame>();
 export const saves = $state({ waiting: 0, error: "" });
@@ -17,13 +17,13 @@ const plain = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 function store(id: string): void {
   put("edits", () => {
     const l = left.get(id);
-    return l ? plain({ id, edit: l.edit, keep: l.keep, since: l.since, rev: l.rev, line: l.line }) : null;
+    return l ? plain({ id, edit: l.edit, keep: l.keep, since: l.since, own: l.own, rev: l.rev, line: l.line }) : null;
   });
 }
 function add(frame: Frame, job: Job): void {
   frames.set(frame.id, frame);
   const was = left.get(frame.id);
-  const l = { ...(was ?? { id: frame.id, line: [] as Job[], heard: 0, running: false }), edit: plain(frame.edit), keep: frame.keep, since: frame.since, rev: frame.rev };
+  const l = { ...(was ?? { id: frame.id, line: [] as Job[], heard: 0, running: false }), edit: plain(frame.edit), keep: frame.keep, since: frame.since, own: frame.own, rev: frame.rev };
   l.line.push(plain(job));
   left.set(frame.id, l);
   saves.waiting++;
@@ -85,6 +85,7 @@ export function over(list: Frame[], kept: boolean, asked: number): void {
       f.edit = plain(l.edit);
       f.keep = l.keep;
       f.since = l.since;
+      f.own = l.own ?? f.own;
       f.rev = Math.max(f.rev, l.rev);
     } else {
       left.delete(f.id);

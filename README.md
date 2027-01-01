@@ -2,7 +2,7 @@
 
 Edit photos like film, in the browser. Load a roll of JPEGs from a phone or a small camera, edit them, develop the whole roll at once, take the finished photos to the phone, the computer or Telegram. Free, made for no profit.
 
-Open [@c41app](https://t.me/c41app) in Telegram or the page in a browser, load photos into a roll, leave out what you do not need, edit the rest with sliders, films and presets, and press **Develop**: the server makes finished JPEGs, full size, and the roll has a version 1. Edit on and develop again: only what has changed is made anew, version 1 stays. Take the photos one by one, as an archive or into the chat with the bot. Photos sent to the bot as files (up to 20 MB each) go into a new roll.
+Open [@c41app](https://t.me/c41app) in Telegram or the page in a browser, load photos into a roll, leave out what you do not need, edit the rest with sliders, films and presets, give what suits the light to the whole roll, and press **Develop**: the server makes finished JPEGs, full size, and the roll has a version 1. Edit on and develop again: only what has changed is made anew, version 1 stays. Take the photos one by one, as an archive or into the chat with the bot. Photos sent to the bot as files (up to 20 MB each) go into a new roll.
 
 | Part | Where |
 |---|---|

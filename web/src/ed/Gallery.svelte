@@ -7,6 +7,8 @@
     src: string | null;
     on?: boolean;
     count?: number;
+    /** a word on the picture */
+    badge?: string;
     /** variants of the tile, the darkest first, and the one it shows */
     dots?: { n: number; at: number; pick: (i: number) => void };
     onclick: () => void;
@@ -76,7 +78,7 @@
         {#if s.tiles.length}
           <div class="tiles">
             {#each s.tiles as t (t.key)}
-              <FilterTile name={t.name} sub={t.sub} title={t.title} src={t.src} on={t.on} count={t.count} dots={t.dots} onclick={t.onclick} />
+              <FilterTile name={t.name} sub={t.sub} title={t.title} src={t.src} on={t.on} count={t.count} badge={t.badge} dots={t.dots} onclick={t.onclick} />
             {/each}
           </div>
         {:else}<p>{s.empty}</p>{/if}

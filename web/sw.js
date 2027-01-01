@@ -21,7 +21,7 @@ addEventListener("fetch", (e) => {
   if (q.method === "POST" && p === "/share") return e.respondWith(shared(q));
   if (q.method !== "GET") return;
   if (/^\/api\/(photos|prints)\/[^/]+\/(now\/)?[sm]$/.test(p)) return e.respondWith(picture(e, url));
-  if (/^\/api\/(me|account|rolls(\/[^/]+(\/versions\/\d+)?)?|photos\/[^/]+\/steps)$/.test(p)) return e.respondWith(answer(e, p));
+  if (/^\/api\/(me|account|looks|rolls(\/[^/]+(\/versions\/\d+)?)?|photos\/[^/]+\/steps)$/.test(p)) return e.respondWith(answer(e, p));
   if (/^\/(api|d|bot|healthz)(\/|$)/.test(p)) return;
   if (p.startsWith("/films/")) return e.respondWith(first(e, TABLES, p));
   if (q.mode === "navigate") return e.respondWith(caches.match("/", { cacheName: SHELL }).then((r) => r ?? fetch(q)));

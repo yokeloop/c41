@@ -51,8 +51,9 @@ pub struct Photo {
     pub edit: Option<Value>,
     pub rev: i32,
     pub since: Option<chrono::DateTime<chrono::Utc>>,
+    pub own: bool,
 }
-macro_rules! photo { () => { "p.id, p.name, p.width, p.height, p.keep, p.size, p.edit, p.rev, p.since" } }
+macro_rules! photo { () => { "p.id, p.name, p.width, p.height, p.keep, p.size, p.edit, p.rev, p.since, p.own" } }
 pub(crate) use photo;
 
 pub(crate) fn name_of(s: &str, otherwise: &str) -> String {
@@ -82,10 +83,10 @@ async fn create(State(app): State<App>, v: Visitor, Json(n): Json<Named>) -> Ans
 }
 
 async fn one(State(app): State<App>, v: Visitor, Path(id): Path<Uuid>) -> Answer {
-    let (name,): (String,) = sqlx::query_as("select name from rolls where id = $1 and user_id = $2").bind(id).bind(v.id).fetch_optional(&app.db).await?.ok_or(NONE)?;
+    let (name, look, since): (String, Option<Value>, Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as("select name, look, look_since from rolls where id = $1 and user_id = $2").bind(id).bind(v.id).fetch_optional(&app.db).await?.ok_or(NONE)?;
     let s = crate::studio::state(&app, id).await?;
     let versions: Vec<(i32, i64)> = sqlx::query_as("select n, extract(epoch from done_at)::bigint from versions where roll_id = $1 and done_at is not null order by n desc").bind(id).fetch_all(&app.db).await?;
-    Ok(Json(json!({ "id": id, "name": name, "photos": s.photos, "version": s.version, "going": s.going, "changed": s.changed, "versions": versions.iter().map(|(n, at)| json!({ "n": n, "at": at })).collect::<Vec<_>>() })))
+    Ok(Json(json!({ "id": id, "name": name, "look": look, "lookSince": since, "photos": s.photos, "version": s.version, "going": s.going, "changed": s.changed, "versions": versions.iter().map(|(n, at)| json!({ "n": n, "at": at })).collect::<Vec<_>>() })))
 }
 
 async fn rename(State(app): State<App>, v: Visitor, Path(id): Path<Uuid>, Json(n): Json<Named>) -> Answer<StatusCode> {
@@ -230,9 +231,19 @@ async fn admitted(app: &App, roll: Uuid, key: &str, name: &str, part: &std::path
         }
     };
     tokio::fs::rename(part, dir.join("original.jpg")).await.map_err(disk)?;
-    let made = sqlx::query_as::<_, Photo>(concat!(
-        "insert into photos as p (id, roll_id, key, name, size, sha256, width, height, taken_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (roll_id, sha256) do nothing returning ", photo!()
-    )).bind(new).bind(roll).bind(key).bind(name).bind(size).bind(&sha).bind(about.width as i32).bind(about.height as i32).bind(about.taken_at).fetch_optional(&app.db).await;
+    let made = async {
+        let mut tx = app.db.begin().await?;
+        // it comes in wearing the look of the roll; a change of that look waits for it or comes first
+        let (look, since): (Option<Value>, Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as("select look, look_since from rolls where id = $1 for share").bind(roll).fetch_optional(&mut *tx).await?.unwrap_or_default();
+        let p = sqlx::query_as::<_, Photo>(concat!(
+            "insert into photos as p (id, roll_id, key, name, size, sha256, width, height, taken_at, edit, since, rev) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) on conflict (roll_id, sha256) do nothing returning ", photo!()
+        )).bind(new).bind(roll).bind(key).bind(name).bind(size).bind(&sha).bind(about.width as i32).bind(about.height as i32).bind(about.taken_at).bind(&look).bind(since).bind(look.is_some() as i32).fetch_optional(&mut *tx).await?;
+        if let (Some(_), Some(look)) = (&p, &look) {
+            sqlx::query("insert into steps (photo_id, n, label, edit) values ($1, 1, 'Roll look', $2)").bind(new).bind(look).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok::<_, sqlx::Error>(p)
+    }.await;
     // its twin came in a moment before, or the roll was deleted meanwhile
     if !matches!(made, Ok(Some(_))) {
         let _ = tokio::fs::remove_dir_all(&dir).await;

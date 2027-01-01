@@ -47,6 +47,16 @@ impl Edit {
             && self.curve.iter().all(|(k, p)| ["m", "r", "g", "b"].contains(&k.as_str()) && (2..=12).contains(&p.len()) && p.iter().all(|q| within(q[0], 0., 1.) && within(q[1], 0., 1.)) && p.windows(2).all(|w| w[1][0] - w[0][0] >= 0.005));
         if ok { Ok(()) } else { Err("This edit is not one of c41's.") }
     }
+    /// The edit without its turn and crop: what one photo can hand to another.
+    pub fn settings(&self) -> Edit {
+        let s = Edit { turn: 0, angle: 0., crop: None, ..self.clone() };
+        // a scale with nothing to measure says nothing
+        if (Edit { scale: None, ..s.clone() }) == Edit::default() { Edit::default() } else { s }
+    }
+    /// This photo's turn and crop under other settings.
+    pub fn wearing(&self, look: &Edit) -> Edit {
+        Edit { turn: self.turn, angle: self.angle, crop: self.crop, ..look.clone() }
+    }
 }
 
 /// What the base picture stands for: an ordinary JPEG.

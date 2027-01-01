@@ -11,7 +11,7 @@
   import { unpacked } from "./unpack";
   import Peek from "./Peek.svelte";
   import { aspect } from "./look";
-  import { CALIB, CALIB_NAMES, COLOR_NAMES, CONTROLS, describe, families, isScaled, lookName, normalize, NO_EDIT, rescale, settingsOf, show, styleKey, styles, withSettings, type CalibKey, type Color, type Control, type Curves, type Edit, type Tone } from "./edit";
+  import { CALIB, CALIB_NAMES, COLOR_NAMES, CONTROLS, describe, families, isScaled, lookName, normalize, NO_EDIT, ownAfter, rescale, settingsOf, show, styleKey, styles, turned, withSettings, type CalibKey, type Color, type Control, type Curves, type Edit, type Tone } from "./edit";
   import { src } from "../api";
   import { back as leaveStep, push } from "../route.svelte";
   import Cropper from "./Cropper.svelte";
@@ -36,9 +36,11 @@
   import SliderRow from "./SliderRow.svelte";
   import Swatches from "./Swatches.svelte";
 
-  let { frame, list, move, close, decide, save, history }: {
+  let { frame, list, move, close, decide, save, history, look = null, lookSince = null, dress }: {
     frame: Frame; list: Frame[]; move: (f: Frame) => void; close: () => void; decide: (f: Frame, keep: boolean) => void;
     save: (f: Frame, e: Edit, label: string) => void; history: (id: string) => Promise<Step[]>;
+    /** what the photos without settings of their own wear, and giving them another */
+    look?: Edit | null; lookSince?: string | null; dress?: (e: Edit, since: string | null) => void;
   } = $props();
 
   const RATIOS = [["Original", null], ["Free", null], ["4:5", 4 / 5], ["1:1", 1], ["5:4", 5 / 4], ["3:2", 3 / 2], ["2:3", 2 / 3], ["16:9", 16 / 9]] as const;
@@ -215,6 +217,7 @@
     const key = styleKey(e);
     if (key && !tried.some((x) => JSON.stringify(x) === key)) tried = [...tried, settingsOf(e)].slice(-40);
     frame.since = key ? (worn.find((s) => s.key === key)?.since ?? new Date().toISOString()) : null;
+    frame.own = ownAfter(frame.own, $state.snapshot(frame.edit) as Edit | null, e, look);
     frame.edit = e;
     touched = true;
     save(frame, e, label);
@@ -340,7 +343,14 @@
   // the groups in sight, only their tiles are drawn
   let seenFilms = $state.raw<string[]>([]), seenPresets = $state.raw<string[]>([]);
   const saw = (was: string[], now: string[]) => (was.join() === now.join() ? was : now);
-  const worn = $derived(styles(list.map((f) => ({ id: f.id, flag: f.keep ? 0 : -1, edit: f.edit, since: f.since }))));
+  const lookKey = $derived(styleKey(look));
+  // the roll's own look is among them even when no photo wears it: that is the way back to it
+  const worn = $derived.by(() => {
+    const s = styles(list.map((f) => ({ id: f.id, flag: f.keep ? 0 : -1, edit: f.edit, since: f.since })));
+    return look && lookKey && !s.some((x) => x.key === lookKey) ? [...s, { key: lookKey, edit: settingsOf(look), ids: [], since: lookSince ?? "" }].sort((a, b) => (a.since < b.since ? -1 : 1)) : s;
+  });
+  let asking = $state(false);
+  const followers = $derived(list.filter((f) => !f.own).length);
   let tried = $state.raw<Edit[]>([]);
   const mine = $derived(families(worn, tried));
   const wears = $derived(styleKey($state.snapshot(draft) as Edit));
@@ -374,7 +384,7 @@
         const s = f.variants[at], wear = (i: number) => wearStyle(f.variants[i].edit, f.variants[i].ids[0] ?? frame.id);
         return {
           key: f.key, name: styleName(s.edit), sub: styleRest(s.edit), title: describe(NO_EDIT, s.edit) + (s.ids.length ? `` : ""), src: thumbs[`s:${s.key}`] ?? plain(),
-          on: mineAt >= 0, count: f.variants.reduce((n, x) => n + x.ids.length, 0), dots: { n: f.variants.length, at, pick: wear }, onclick: () => wear(at),
+          on: mineAt >= 0, badge: s.key === lookKey ? "roll" : "", count: f.variants.reduce((n, x) => n + x.ids.length, 0), dots: { n: f.variants.length, at, pick: wear }, onclick: () => wear(at),
         };
       }),
     },
@@ -444,9 +454,7 @@
   /** Without opening the crop: one step at once, and a crop that is there turns along with the photo. */
   function turnNow(d: 1 | 3) {
     if (cropping) return turn(d);
-    const c = draft.crop, at = (v: number) => +v.toFixed(4);
-    draft.turn = (draft.turn + d) % 4;
-    if (c) draft.crop = d === 1 ? { l: at(1 - c.b), t: c.l, r: at(1 - c.t), b: c.r } : { l: c.t, t: at(1 - c.r), r: c.b, b: at(1 - c.l) };
+    draft = turned($state.snapshot(draft) as Edit, d);
     commit(d === 1 ? "Rotate right" : "Rotate left");
   }
 
@@ -694,6 +702,10 @@
   </div>
 {/snippet}
 
+{#snippet rollLook()}
+  {#if dress}<button class={["forroll", wears !== null && wears === lookKey && "is"]} disabled={!wears || wears === lookKey} onclick={() => (asking = true)}>{wears && wears === lookKey ? "The roll's look" : "Use for the roll"}</button>{/if}
+{/snippet}
+
 {#snippet films()}<Gallery shelves={filmShelves} {wide} at={untrack(() => lookInfo?.group ?? "")} onseen={(n) => (seenFilms = saw(seenFilms, n))} />{/snippet}
 {#snippet presetList()}<Gallery shelves={presetShelves} {wide} onseen={(n) => (seenPresets = saw(seenPresets, n))} />{/snippet}
 
@@ -741,7 +753,7 @@
     {#if !clean}
       <aside class="left">
         <Segmented options={[{ key: "presets", label: "Presets" }, { key: "history", label: "History" }]} bind:value={leftTab} />
-        {#if leftTab === "presets"}{@render stepper()}{@render presetList()}{:else}<div class="scroll">{@render historyList()}</div>{/if}
+        {#if leftTab === "presets"}{@render stepper()}{@render rollLook()}{@render presetList()}{:else}<div class="scroll">{@render historyList()}</div>{/if}
       </aside>
     {/if}
     <main class="center">
@@ -775,7 +787,7 @@
         {#if rightTab === "filters"}
           {@render amount()}{@render films()}
         {:else if rightTab === "presets" && narrow}
-          {@render stepper()}{@render presetList()}
+          {@render stepper()}{@render rollLook()}{@render presetList()}
         {:else}
           <div class="scroll">
             <div class="sect">{@render head("light")}{#if open.light}{@render sliders("light")}{/if}</div>
@@ -810,7 +822,7 @@
           <div class="phead">
             {#if tool === "filters"}{@render amount()}
             {:else}
-              <b>{TITLE[tool]}</b>
+              {#if tool === "presets" && dress}{@render rollLook()}{:else}<b>{TITLE[tool]}</b>{/if}
               {#if tool === "presets"}{@render stepper()}
               {:else if tool === "light"}<button class={["open", changedIn("curve") && "ch"]} onclick={() => (tool = "curve")}>{@render glyph("curve")}Curve</button>
               {:else if tool === "color"}
@@ -857,8 +869,16 @@
   <button class="mi" onclick={() => ((menu = false), resetAll())}>Reset all</button>
 </Sheet>
 
+<Sheet open={asking} close={() => (asking = false)} title="Use this look for the roll?">
+  <p class="info">{followers ? `${followers} ${followers === 1 ? "photo" : "photos"} without an edit of ${followers === 1 ? "its" : "their"} own ${followers === 1 ? "changes" : "change"} into it.` : "Every photo here has an edit of its own."} {list.length - followers ? `${list.length - followers} edited by hand ${list.length - followers === 1 ? "stays" : "stay"} as ${list.length - followers === 1 ? "it is" : "they are"}.` : ""} Photos you load into this roll later begin with it. Turns and crops stay.</p>
+  <button class="mi go" onclick={() => ((asking = false), dress?.(settingsOf($state.snapshot(draft) as Edit), frame.since))}>Use for the roll</button>
+  <button class="mi" onclick={() => (asking = false)}>Not now</button>
+</Sheet>
 
 <style>
+  .forroll { flex: none; min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 12px; background: none; font-size: 15px; white-space: nowrap; } .forroll:disabled { color: var(--faint); cursor: default; } .forroll.is { color: var(--acc); border-color: transparent; padding: 0; }
+  .phead .forroll { margin-right: auto; }
+  .wide .forroll { min-height: 34px; font-size: 13px; margin: 8px 0; } .go { color: var(--acc); font-weight: 600; }
   .ed { position: fixed; inset: 0; background: #000; z-index: 30; }
   .pic { position: absolute; inset: 0; }
   .track { position: absolute; inset: 0; }

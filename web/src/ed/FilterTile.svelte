@@ -3,13 +3,14 @@
   // its name when the look has no preview and only the agent's render shows it).
   // `sub` is a second line, `count` a small number on the picture: how many frames wear it.
   // `dots` are its variants from dark to light: a tap on the chosen tile goes to the next one.
-  let { name, sub = "", count = 0, title = "", src = null, on = false, dots, onclick }: { name: string; sub?: string; count?: number; dots?: { n: number; at: number; pick: (i: number) => void }; title?: string; src?: string | null; on?: boolean; onclick: () => void } = $props();
+  let { name, sub = "", badge = "", count = 0, title = "", src = null, on = false, dots, onclick }: { name: string; sub?: string; badge?: string; count?: number; dots?: { n: number; at: number; pick: (i: number) => void }; title?: string; src?: string | null; on?: boolean; onclick: () => void } = $props();
 </script>
 
 <div class={["ft", on && "on"]}>
 <button class="hit" title={title || name} onclick={() => (on && dots && dots.n > 1 ? dots.pick((dots.at + 1) % dots.n) : onclick())}>
   <div class="pic">
     {#if src}<img {src} alt="" draggable="false" />{:else}<span class="np">render<br />only</span>{/if}
+    {#if badge}<b class="bd">{badge}</b>{/if}
     {#if count > 1}<b class="ct">×{count}</b>{/if}
   </div>
   <div class="n">{name}</div>
@@ -34,6 +35,7 @@
   img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .np { font-size: 10px; color: var(--faint); line-height: 1.2; }
   .ct { position: absolute; right: 4px; bottom: 4px; padding: 1px 5px; border-radius: 8px; background: rgba(0, 0, 0, .65); font-size: 10px; font-weight: 500; }
+  .bd { position: absolute; left: 4px; top: 4px; padding: 1px 6px; border-radius: 8px; background: var(--acc); color: var(--on-acc); font-size: 11px; font-weight: 600; }
   .n, .s { font-size: 11px; color: var(--dim); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .s { font-size: 10px; color: var(--faint); margin-top: 0; }
   .on .n { color: var(--fg); }

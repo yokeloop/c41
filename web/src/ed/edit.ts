@@ -205,6 +205,19 @@ export const settingsOf = (e: Edit): Edit => normalize({ ...e, turn: 0, angle: 0
 /** Settings laid over another frame: its geometry stays. */
 export const withSettings = (e: Edit, settings: Edit): Edit => normalize({ ...settings, turn: e.turn, angle: e.angle, crop: e.crop });
 
+/** A quarter turn to the right (1) or the left (3); a crop that is there turns along with the photo. */
+export function turned(e: Edit, d: 1 | 3): Edit {
+  const c = e.crop, at = (v: number) => +v.toFixed(4);
+  const crop = c && (d === 1 ? { l: at(1 - c.b), t: c.l, r: at(1 - c.t), b: c.r } : { l: c.t, t: at(1 - c.r), r: c.b, b: at(1 - c.l) });
+  return { ...e, turn: (e.turn + d) % 4, crop };
+}
+
+/**
+ * Whether a photo has settings of its own after a change, as the server decides it too: other settings
+ * than before are its own, unless they are the roll's, and then it follows the roll again.
+ */
+export const ownAfter = (own: boolean, was: Edit | null, now: Edit, look: Edit | null): boolean => (styleKey(was) === styleKey(now) ? own : styleKey(now) !== styleKey(look));
+
 export interface Style {
   /** the settings as text: the same settings are the same style */
   key: string;

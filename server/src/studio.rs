@@ -59,15 +59,72 @@ struct Save {
     since: Option<DateTime<Utc>>,
 }
 
+/// One more step of a photo's history.
+async fn step(tx: &mut sqlx::PgConnection, id: Uuid, e: &Edit, since: Option<DateTime<Utc>>, own: bool, label: &str) -> sqlx::Result<i32> {
+    let text = serde_json::to_value(e).expect("an edit is text");
+    let (rev,): (i32,) = sqlx::query_as("update photos set edit = $2, rev = rev + 1, since = $3, own = $4 where id = $1 returning rev").bind(id).bind(&text).bind(since).bind(own).fetch_one(&mut *tx).await?;
+    sqlx::query("insert into steps (photo_id, n, label, edit) values ($1, $2, $3, $4)").bind(id).bind(rev).bind(label.chars().take(200).collect::<String>()).bind(&text).execute(&mut *tx).await?;
+    sqlx::query("delete from steps where photo_id = $1 and n <= $2 - 200").bind(id).bind(rev).execute(&mut *tx).await?;
+    Ok(rev)
+}
+
 async fn save(State(app): State<App>, v: Visitor, Path(id): Path<Uuid>, Json(s): Json<Save>) -> Answer {
     s.edit.check().map_err(|m| Fail(StatusCode::BAD_REQUEST, m))?;
-    let text = serde_json::to_value(&s.edit).expect("an edit is text");
     let mut tx = app.db.begin().await?;
-    let (rev,): (i32,) = sqlx::query_as("update photos p set edit = $3, rev = p.rev + 1, since = $4 from rolls r where r.id = p.roll_id and p.id = $1 and r.user_id = $2 returning p.rev").bind(id).bind(v.id).bind(&text).bind(s.since).fetch_optional(&mut *tx).await?.ok_or(NONE)?;
-    sqlx::query("insert into steps (photo_id, n, label, edit) values ($1, $2, $3, $4)").bind(id).bind(rev).bind(s.label.chars().take(200).collect::<String>()).bind(&text).execute(&mut *tx).await?;
-    sqlx::query("delete from steps where photo_id = $1 and n <= $2 - 200").bind(id).bind(rev).execute(&mut *tx).await?;
+    // the roll before the photo, as everywhere: two at once do not wait for each other
+    let (look,): (Option<Value>,) = sqlx::query_as("select r.look from rolls r where r.id = (select roll_id from photos where id = $1) and r.user_id = $2 for share").bind(id).bind(v.id).fetch_optional(&mut *tx).await?.ok_or(NONE)?;
+    let (was, own): (Option<Value>, bool) = sqlx::query_as("select edit, own from photos where id = $1 for update").bind(id).fetch_optional(&mut *tx).await?.ok_or(NONE)?;
+    // other settings than before are the photo's own, unless they are the roll's: then it follows the roll again
+    let now = s.edit.settings();
+    let own = if now == edit_of(&was).settings() { own } else { now != edit_of(&look).settings() };
+    let rev = step(&mut tx, id, &s.edit, s.since, own, &s.label).await?;
     tx.commit().await?;
     Ok(Json(json!({ "rev": rev })))
+}
+
+#[derive(Deserialize)]
+struct Dress {
+    look: Option<Edit>,
+    since: Option<DateTime<Utc>>,
+}
+
+/// The look of a roll: every photo without settings of its own changes into it, the others stay as they are.
+async fn dress(State(app): State<App>, v: Visitor, Path(id): Path<Uuid>, Json(d): Json<Dress>) -> Answer {
+    let look = d.look.unwrap_or_default();
+    look.check().map_err(|m| Fail(StatusCode::BAD_REQUEST, m))?;
+    let look = look.settings();
+    let some = look != Edit::default();
+    let since = d.since.filter(|_| some);
+    let mut tx = app.db.begin().await?;
+    sqlx::query("select 1 from rolls where id = $1 and user_id = $2 for update").bind(id).bind(v.id).fetch_optional(&mut *tx).await?.ok_or(NONE)?;
+    sqlx::query("update rolls set look = $2, look_since = $3 where id = $1").bind(id).bind(some.then(|| serde_json::to_value(&look).expect("an edit is text"))).bind(since).execute(&mut *tx).await?;
+    let photos: Vec<(Uuid, Option<Value>)> = sqlx::query_as("select id, edit from photos where roll_id = $1 and not own order by id for update").bind(id).fetch_all(&mut *tx).await?;
+    let mut n = 0;
+    for (p, was) in photos {
+        let was = edit_of(&was);
+        let e = was.wearing(&look);
+        if e != was {
+            step(&mut tx, p, &e, since, false, if some { "Roll look" } else { "Roll look off" }).await?;
+            n += 1;
+        }
+    }
+    tx.commit().await?;
+    Ok(Json(json!({ "photos": n })))
+}
+
+/// The settings a person used last, the newest first, each once: what a new roll can begin with.
+async fn recent(State(app): State<App>, v: Visitor) -> Answer {
+    let rows: Vec<(Value, DateTime<Utc>)> = sqlx::query_as("select p.edit, s.at from photos p join rolls r on r.id = p.roll_id join steps s on s.photo_id = p.id and s.n = p.rev where r.user_id = $1 and p.keep and p.edit is not null order by s.at desc limit 500").bind(v.id).fetch_all(&app.db).await?;
+    let mut out: Vec<(Edit, DateTime<Utc>, usize)> = vec![];
+    for (e, at) in rows {
+        let e = edit_of(&Some(e)).settings();
+        if e == Edit::default() { continue; }
+        match out.iter_mut().find(|o| o.0 == e) {
+            Some(o) => o.2 += 1,
+            None => out.push((e, at, 1)),
+        }
+    }
+    Ok(Json(out.into_iter().take(24).map(|(edit, at, n)| json!({ "edit": edit, "at": at, "photos": n })).collect()))
 }
 
 async fn steps(State(app): State<App>, v: Visitor, Path(id): Path<Uuid>) -> Answer {
@@ -328,6 +385,8 @@ async fn zipped(p: &[Print], to: &mut (impl AsyncWriteExt + Unpin)) -> std::io::
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/photos/{id}/edit", put(save))
+        .route("/api/rolls/{id}/look", put(dress))
+        .route("/api/looks", get(recent))
         .route("/api/photos/{id}/steps", get(steps))
         .route("/api/photos/{id}/now/{size}", get(now))
         .route("/api/rolls/{id}/develop", post(develop).delete(stop))

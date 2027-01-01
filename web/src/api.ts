@@ -28,13 +28,13 @@ export async function ask<T>(method: string, path: string, body?: unknown): Prom
   return { data, kept: r.headers.has("x-c41-kept") };
 }
 
-export interface Photo { id: string; name: string; width: number; height: number; keep: boolean; size: number; edit: Edit | null; rev: number; since: string | null }
-export interface Roll { id: string; name: string; photos: Frame[]; version: number; going: number | null; changed: string[]; versions: { n: number; at: number }[] }
+export interface Photo { id: string; name: string; width: number; height: number; keep: boolean; size: number; edit: Edit | null; rev: number; since: string | null; own: boolean }
+export interface Roll { id: string; name: string; look: Edit | null; lookSince: string | null; photos: Frame[]; version: number; going: number | null; changed: string[]; versions: { n: number; at: number }[] }
 export interface RollLine { id: string; name: string; at: number; photos: number; first: { id: string; rev: number }[]; version: number; going: number | null; changed: number }
 export interface Print { id: string; photo: string; name: string; state: "wait" | "done" | "bad"; width: number; height: number; size: number }
 export interface Version { n: number; done: boolean; at: number | null; prints: Print[] }
 
-export const frameOf = (p: Photo): Frame => ({ id: p.id, name: p.name, w: p.width, h: p.height, keep: p.keep, edit: p.edit, rev: p.rev, since: p.since });
+export const frameOf = (p: Photo): Frame => ({ id: p.id, name: p.name, w: p.width, h: p.height, keep: p.keep, edit: p.edit, rev: p.rev, since: p.since, own: p.own });
 /** A copy of a photo; with the number of its edit, the photo as the edit leaves it. */
 export const src = (id: string, size: "s" | "m", rev = 0) => pic(rev ? `/api/photos/${id}/now/${size}?r=${rev}` : `/api/photos/${id}/${size}`);
 export const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;

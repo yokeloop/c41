@@ -12,5 +12,7 @@ export interface Frame {
   rev: number;
   /** when it first wore these settings */
   since: string | null;
+  /** its settings were made for it; otherwise it wears the look of the roll */
+  own: boolean;
 }
 export interface Step { n: number; label: string; at: string; edit: Edit }
