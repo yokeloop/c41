@@ -1,6 +1,7 @@
 <script lang="ts">
   import About from "./About.svelte";
   import Account from "./Account.svelte";
+  import Privacy from "./Privacy.svelte";
   import NewRoll from "./NewRoll.svelte";
   import Roll from "./Roll.svelte";
   import Rolls from "./Rolls.svelte";
@@ -48,9 +49,10 @@
   {#if path[1] === "new"}<NewRoll />
   {:else if path[1] === "account"}<Account {gone} />
   {:else if path[1] === "about"}<About />
+  {:else if path[1] === "privacy"}<Privacy />
   {:else if path[1] === "r" && path[2] && path[3] === "v"}<Version id={path[2]} n={Number(path[4])} />
   {:else if path[1] === "r" && path[2]}{#key path[2]}<Roll id={path[2]} photo={path[3] ?? ""} />{/key}
   {:else}<Rolls />{/if}
 {:else if !waiting}
-  {#if path[1] === "about"}<About />{:else}<SignIn {error} {enter} />{/if}
+  {#if path[1] === "about"}<About />{:else if path[1] === "privacy"}<Privacy />{:else}<SignIn {error} {enter} />{/if}
 {/if}

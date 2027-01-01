@@ -53,6 +53,11 @@ pub fn launch_user(init_data: &str, bot_token: &str, now: i64) -> Option<TgUser>
     serde_json::from_str(get("user")?).ok()
 }
 
+const HELP: &str = "1. Load a roll: choose JPEGs in the app, or send them here as files, up to 20 MB each.\n2. Edit: light, colour, crop, 103 films. Leave out what you do not need.\n3. Develop: the finished photos are made in full size, and you may close the app.\n4. Take them: one by one, as a ZIP, or into this chat.\n\nEdit on and develop again at any time: only what has changed is made anew, and the earlier version stays.";
+/// The profile: 120 characters, and what an empty chat shows, 512.
+const ABOUT: &str = "Edit photos like film: load a roll, pick a film, develop, take full-size JPEGs. Free and open source.";
+const DESCRIPTION: &str = "c41 is a small film lab for the photos of your phone or a small camera.\n\nLoad a roll. Edit it with light, colour, crop, grain and 103 films. Press Develop and take the finished photos in full size: to your phone, as a ZIP or right into this chat.\n\nThe originals are never changed, and every version stays.\n\nFree and open source: github.com/yokeloop/c41";
+
 /// What the bot answers to an update: the method's body for `sendMessage`, sent as the reply to the webhook itself.
 pub fn answer(update: &Value, allowed: bool, public_url: &str) -> Option<Value> {
     let m = update.get("message")?;
@@ -60,11 +65,21 @@ pub fn answer(update: &Value, allowed: bool, public_url: &str) -> Option<Value> 
         return None;
     }
     let chat = m["chat"]["id"].as_i64()?;
+    let say = |text: &str, button: &str, path: &str| json!({
+        "method": "sendMessage", "chat_id": chat, "text": text,
+        "reply_markup": { "inline_keyboard": [[{ "text": button, "web_app": { "url": format!("{public_url}{path}") } }]] },
+    });
+    let word = m["text"].as_str().and_then(|t| t.split_whitespace().next()).unwrap_or_default();
+    // what becomes of the photos is told to anybody
+    if word == "/privacy" {
+        return Some(json!({ "method": "sendMessage", "chat_id": chat, "text": format!("What c41 keeps and how to delete it: {public_url}/privacy") }));
+    }
     Some(if allowed {
-        json!({
-            "method": "sendMessage", "chat_id": chat, "text": "Your rolls are in the app. Photos sent here as files go into a new roll.",
-            "reply_markup": { "inline_keyboard": [[{ "text": "Open c41", "web_app": { "url": public_url } }]] },
-        })
+        match word {
+            "/new" => say("Choose the photos for a new roll in the app, or just send them here as files.", "New roll", "/new"),
+            "/help" => say(HELP, "Open c41", ""),
+            _ => say("Your rolls are in the app. Photos sent here as files go into a new roll.", "Open c41", ""),
+        }
     } else {
         json!({ "method": "sendMessage", "chat_id": chat, "text": "c41 edits photos like film. It is not open to everybody yet." })
     })
@@ -76,12 +91,19 @@ pub async fn register(api: &str, token: &str, public_url: &str, secret: &str) ->
     for (method, body) in [
         ("setWebhook", json!({ "url": format!("{public_url}/bot/webhook"), "secret_token": secret, "allowed_updates": ["message", "callback_query"] })),
         ("setChatMenuButton", json!({ "menu_button": { "type": "web_app", "text": "Open", "web_app": { "url": public_url } } })),
-        ("setMyCommands", json!({ "commands": [{ "command": "start", "description": "Open c41" }] })),
-        ("setMyShortDescription", json!({ "short_description": "Edit photos like film" })),
+        ("setMyCommands", json!({ "commands": [{ "command": "start", "description": "Open c41" }, { "command": "new", "description": "Start a new roll" }, { "command": "help", "description": "How it works" }, { "command": "privacy", "description": "What is kept and how to delete it" }] })),
     ] {
         // the address holds the key: an error must not carry it into the log
         let r: Value = http.post(format!("{api}/bot{token}/{method}")).json(&body).send().await.map_err(|e| e.without_url())?.json().await.map_err(|e| e.without_url())?;
         anyhow::ensure!(r["ok"] == true, "{method}: {}", r["description"]);
+    }
+    // Telegram lets a bot change these a few times a day only: they are sent when they differ
+    for (what, key, text) in [("MyName", "name", "c41"), ("MyShortDescription", "short_description", ABOUT), ("MyDescription", "description", DESCRIPTION)] {
+        let now: Value = http.get(format!("{api}/bot{token}/get{what}")).send().await.map_err(|e| e.without_url())?.json().await.map_err(|e| e.without_url())?;
+        if now["result"][key] != text {
+            let r: Value = http.post(format!("{api}/bot{token}/set{what}")).json(&json!({ key: text })).send().await.map_err(|e| e.without_url())?.json().await.map_err(|e| e.without_url())?;
+            if r["ok"] != true { tracing::warn!("set{what}: {}", r["description"]); }
+        }
     }
     let me: Value = http.get(format!("{api}/bot{token}/getMe")).send().await.map_err(|e| e.without_url())?.json().await.map_err(|e| e.without_url())?;
     Ok(me["result"]["username"].as_str().unwrap_or("c41app").to_string())
@@ -118,6 +140,18 @@ pub mod tests {
         assert!(launch_user(&d.replace("%22id%22%3A7", "%22id%22%3A8"), TOKEN, 1100).is_none());
         assert!(launch_user(&format!("{d}&user=x"), TOKEN, 1100).is_none());
         assert!(launch_user("", TOKEN, 1100).is_none());
+    }
+
+    #[test]
+    fn the_profile_fits() {
+        assert!(ABOUT.chars().count() <= 120 && DESCRIPTION.chars().count() <= 512, "{} {}", ABOUT.chars().count(), DESCRIPTION.chars().count());
+    }
+
+    #[test]
+    fn a_command_opens_its_screen() {
+        let m = |t: &str, a| answer(&json!({ "message": { "chat": { "id": 5, "type": "private" }, "text": t } }), a, "https://x").unwrap();
+        assert_eq!(m("/new", true)["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"], "https://x/new");
+        assert!(m("/privacy", false)["text"].as_str().unwrap().contains("https://x/privacy"));
     }
 
     #[test]

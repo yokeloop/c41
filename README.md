@@ -10,6 +10,7 @@ Open [@c41app](https://t.me/c41app) in Telegram or the page in a browser, load p
 | Page with the editor | `web/`, Svelte 5, WebGL2 |
 | The engine, twice | `web/src/ed/gl` draws the edit under the finger, `server/src/engine.rs` makes the finished photo; on the same copy they differ by about one level of 255, which is JPEG's own noise |
 | Films | `web/public/films`, 103 tables, a licence in each folder |
+| The bot's avatar | `brand/`, drawn by `brand/make.py` |
 | Deploy | `docker-compose.yml`: the app, its own Postgres and hourly dumps; variables in `.env.example`. Photos and dumps lie in `DATA_DIR`: copy that folder to another machine |
 
 ```sh

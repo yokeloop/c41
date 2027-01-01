@@ -24,6 +24,6 @@ export const link = (path: string) => (e: MouseEvent) => {
   go(path);
 };
 addEventListener("popstate", () => ((depth = Math.max(0, depth - 1)), show()));
-const upOf = (p: string) => { const s = p.split("/"); return s[1] === "r" && s.length > 3 && s[3] !== "v" ? `/r/${s[2]}` : p === "/about" ? "/account" : "/"; };
+const upOf = (p: string) => { const s = p.split("/"); return s[1] === "r" && s.length > 3 && s[3] !== "v" ? `/r/${s[2]}` : p === "/about" || p === "/privacy" ? "/account" : "/"; };
 onBack(() => back(upOf(route.path)));
 show();

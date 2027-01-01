@@ -21,6 +21,7 @@
     {#if !inTelegram}<button class="item" onclick={act("POST", "/api/auth/out")}><span>Sign out</span><small></small></button>{/if}
     <button class="item" onclick={act("POST", "/api/auth/out-everywhere")}><span>Sign out on all devices</span><small></small></button>
     <a class="item" href="/about" onclick={link("/about")}><span>About and credits</span><Icon name="next" size={20} /></a>
+    <a class="item" href="/privacy" onclick={link("/privacy")}><span>Privacy</span><Icon name="next" size={20} /></a>
     <button class="item danger" onclick={() => (asking = true)}><span>Delete the account</span><small></small></button>
   {/if}
 </main>
