@@ -176,6 +176,7 @@
       else if (c === " ") (e.preventDefault(), step(1));
       else if (c === "f") clean = !clean;
       else if (c === "r") cropping ? endCrop(true) : openCrop();
+      else if (c === "[" || c === "]") turnNow(c === "]" ? 1 : 3);
       else if (c === "p") setDecision(true);
       else if (c === "x") setDecision(false);
     };
@@ -440,6 +441,14 @@
     else draft.crop = null;
     cropped(d === 1 ? "Rotate right" : "Rotate left");
   }
+  /** Without opening the crop: one step at once, and a crop that is there turns along with the photo. */
+  function turnNow(d: 1 | 3) {
+    if (cropping) return turn(d);
+    const c = draft.crop, at = (v: number) => +v.toFixed(4);
+    draft.turn = (draft.turn + d) % 4;
+    if (c) draft.crop = d === 1 ? { l: at(1 - c.b), t: c.l, r: at(1 - c.t), b: c.r } : { l: c.t, t: at(1 - c.r), r: c.b, b: at(1 - c.l) };
+    commit(d === 1 ? "Rotate right" : "Rotate left");
+  }
 
   // --- the picture under the hand and its moves; transforms only, straight on the element ---
   let track = $state<HTMLElement>();
@@ -639,7 +648,7 @@
     {#if !clean && !cropping}
       <div class="over" onpointerdown={(e) => e.stopPropagation()} onpointerup={(e) => e.stopPropagation()} role="presentation">
         <Decide keep={frame.keep} set={setDecision} />
-        {#if !wide}<button class={["cropbtn glass", (draft.angle !== 0 || draft.turn !== 0) && "ch"]} aria-label="Crop" onclick={openCrop}>{@render glyph("crop")}</button>{/if}
+        {#if !wide}<div class="geo"><div class="turnbtns glass" role="group" aria-label="Rotate"><button aria-label="Rotate left" onclick={() => turnNow(3)}>{@render glyph("turnl")}</button><button aria-label="Rotate right" onclick={() => turnNow(1)}>{@render glyph("turnr")}</button></div><button class={["cropbtn glass", (draft.angle !== 0 || draft.crop) && "ch"]} aria-label="Crop" onclick={openCrop}>{@render glyph("crop")}</button></div>{/if}
       </div>
     {/if}
     {#if status}<div class="note">{status}</div>{/if}
@@ -745,6 +754,8 @@
           <div class="acts">
             <IconButton label="Undo (Ctrl+Z)" onclick={doUndo} dim={!undo.length}>{@render glyph("undo")}</IconButton>
             <IconButton label="Redo (Ctrl+Shift+Z)" onclick={doRedo} dim={!redo.length}>{@render glyph("redo")}</IconButton>
+            <IconButton label="Rotate left ([)" onclick={() => turnNow(3)}>{@render glyph("turnl")}</IconButton>
+            <IconButton label="Rotate right (])" onclick={() => turnNow(1)}>{@render glyph("turnr")}</IconButton>
             <IconButton label="Crop (R)" on={cropping} onclick={() => (cropping ? endCrop(true) : openCrop())}>{@render glyph("crop")}</IconButton>
             <button class="hold" onpointerdown={() => (before = true)} onpointerup={() => (before = false)} onpointerleave={() => (before = false)}>Before \</button>
             <button class="hold" onclick={() => (clean = true)} title="Only the frame">Full F</button>
@@ -904,7 +915,9 @@
   .count.on { color: var(--acc); border-color: var(--acc); }
   .phone .frame { position: relative; flex: 1; min-height: 0; margin: 2px 0 4px; touch-action: none; user-select: none; }
   .cropbtn { flex: none; width: 54px; height: 54px; padding: 0; border-radius: 50%; display: grid; place-items: center; touch-action: manipulation; }
-  .cropbtn :global(svg) { width: 26px; height: 26px; }
+  .geo { display: flex; gap: 8px; } .turnbtns { display: flex; height: 54px; border-radius: 27px; }
+  .turnbtns button { width: 54px; height: 52px; padding: 0; border: 0; background: none; display: grid; place-items: center; touch-action: manipulation; } .turnbtns button:active { opacity: .55; }
+  .turnbtns :global(svg), .cropbtn :global(svg) { width: 26px; height: 26px; }
   .phone .over { left: 10px; right: 10px; justify-content: space-between; }
   .cropbtn.ch { color: var(--acc); }
   /* room at the sides: the corners stay off the edges, where Android takes a swipe for Back */
