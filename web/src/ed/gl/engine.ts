@@ -406,7 +406,7 @@ export class Engine {
     gl.uniform1f(u.vignette, (e.vignette / 100) * MODEL.vignette);
     gl.uniform1f(u.vigStart, MODEL.vigStart);
     gl.uniform1f(u.grain, (e.grain / 100) * MODEL.grain);
-    gl.uniform1f(u.grainSize, Math.max(1, (w / 1600) * MODEL.grainSize));
+    gl.uniform1f(u.grainSize, Math.max(1, (Math.max(w, h) / 1600) * MODEL.grainSize));
     gl.viewport(0, 0, w, h);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }

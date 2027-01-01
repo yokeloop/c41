@@ -46,7 +46,7 @@ export const MODEL = {
   haloFrom: 0.108,
   haloTint: [1, 0.218, 0.124],
   /** grain: amplitude at strength 100 */
-  grain: 0.09,
-  /** grain cell in px at 1600 px */
-  grainSize: 1.4,
+  grain: 0.26,
+  /** grain cell in px at 1600 px on the long side */
+  grainSize: 2,
 };

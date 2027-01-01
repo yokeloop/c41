@@ -19,7 +19,9 @@ use uuid::Uuid;
 
 /// What a print is made with: the same mark is the same picture.
 pub fn mark(e: &Edit) -> String {
-    hex::encode(&Sha256::digest(format!("{}|{}", engine::ENGINE, serde_json::to_string(e).expect("an edit is text")))[..16])
+    // the grain has a number of its own: a change of it does not ask for photos without any to be made again
+    let grain = if e.grain > 0. { format!("|grain{}", engine::GRAIN) } else { String::new() };
+    hex::encode(&Sha256::digest(format!("{}|{}{grain}", engine::ENGINE, serde_json::to_string(e).expect("an edit is text")))[..16])
 }
 fn edit_of(v: &Option<Value>) -> Edit {
     v.as_ref().and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()

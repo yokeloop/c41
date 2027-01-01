@@ -7,6 +7,8 @@ use rayon::prelude::*;
 
 /// Part of a print's mark: a new number when the pictures change.
 pub const ENGINE: u32 = 1;
+/// The same for what only grain does: counts for edits that have it.
+pub const GRAIN: u32 = 2;
 
 type V = [f32; 3];
 /// Rows.
@@ -361,9 +363,9 @@ pub fn develop(pic: &RgbImage, base: &RgbImage, e: &Edit, film: Option<Film>, ed
         } }
         o.map(|v| (v / 255.).clamp(0., 1.))
     };
-    let (vig, grain) = (e.vignette as f32 / 100. * 1.3, e.grain as f32 / 100. * 0.09);
-    let cell = (w as f32 / 1600. * 1.4).max(1.);
+    let (vig, grain) = (e.vignette as f32 / 100. * 1.3, e.grain as f32 / 100. * 0.26);
     let long = w.max(h) as f32;
+    let cell = (long / 1600. * 2.).max(1.);
     let mut out = vec![0u8; (w * h * 3) as usize];
     out.par_chunks_mut(w as usize * 3).enumerate().for_each(|(j, row)| {
         for i in 0..w as usize {
@@ -386,7 +388,7 @@ pub fn develop(pic: &RgbImage, base: &RgbImage, e: &Edit, film: Option<Film>, ed
             if grain > 0. {
                 let (x, y) = (i as f32 + 0.5, (h as usize - j) as f32 - 0.5);
                 let m = luma(c);
-                let g = grain * (noise(x / cell, y / cell) + noise(x / (cell * 2.3) + 17., y / (cell * 2.3) + 17.) - 1.) * 4. * m * (1. - m);
+                let g = grain * (noise(x / cell, y / cell) + noise(x / (cell * 2.3) + 17., y / (cell * 2.3) + 17.) - 1.) * (4. * m * (1. - m)).clamp(0., 1.).powf(0.7);
                 c = c.map(|v| v + g);
             }
             for b in 0..3 { row[i * 3 + b] = (c[b].clamp(0., 1.) * 255. + 0.5) as u8; }
@@ -400,6 +402,19 @@ mod tests {
     use super::*;
     fn pic(w: u32, h: u32) -> RgbImage { RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, ((x + y) * 7 % 256) as u8])) }
 
+    #[test]
+    fn grain_is_seen_and_does_not_shift_the_light() {
+        let p = RgbImage::from_pixel(900, 600, image::Rgb([128, 128, 128]));
+        let about = |g: f64| {
+            let d = develop(&p, &p, &Edit { grain: g, ..Edit::default() }, None, 0);
+            let v: Vec<f64> = d.pixels().map(|x| x[0] as f64).collect();
+            let mean = v.iter().sum::<f64>() / v.len() as f64;
+            (mean, (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt())
+        };
+        let (soft, hard) = (about(20.), about(100.));
+        assert!(soft.1 > 2.5 && hard.1 > 12., "{soft:?} {hard:?}");
+        assert!((soft.0 - 128.).abs() < 1. && (hard.0 - 128.).abs() < 2., "{soft:?} {hard:?}");
+    }
     #[test]
     fn no_edit_leaves_the_picture_as_it_is() {
         let p = pic(120, 80);

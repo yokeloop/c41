@@ -251,7 +251,8 @@ void main() {
   if (grain > 0.0) {
     float n = noise(gl_FragCoord.xy / grainSize) + noise(gl_FragCoord.xy / (grainSize * 2.3) + 17.0) - 1.0;
     float m = luma(c);
-    c += grain * n * 4.0 * m * (1.0 - m);
+    // the most in the middle tones, none in pure black and white
+    c += grain * n * pow(clamp(4.0 * m * (1.0 - m), 0.0, 1.0), 0.7);
   }
   color = vec4(clamp(c, 0.0, 1.0), 1.0);
 }
