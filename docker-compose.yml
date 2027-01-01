@@ -1,0 +1,71 @@
+# c41 and its own Postgres, deployed from git by Dokploy. No `ports:`: the page is reached through
+# Traefik only, the database by nobody but the app. What differs between machines is ${VAR}.
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    init: true
+    expose: ["8080"]
+    environment:
+      DATABASE_URL: postgres://c41:${POSTGRES_PASSWORD:?}@db:5432/c41
+      PUBLIC_URL: https://${SERVICE_DOMAIN:?}
+      BOT_TOKEN: ${BOT_TOKEN:?}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?}
+      SIGNUP: ${SIGNUP:-closed}
+      SIGNUP_ALLOW: ${SIGNUP_ALLOW:-}
+    depends_on:
+      db: { condition: service_healthy }
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    deploy:
+      resources:
+        limits: { memory: "${APP_MEMORY_LIMIT:-512M}" }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+      start_interval: 2s
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dokploy-network
+      - traefik.http.routers.${SERVICE_NAME:?}.rule=Host(`${SERVICE_DOMAIN}`)
+      - traefik.http.routers.${SERVICE_NAME}.entrypoints=websecure
+      - traefik.http.routers.${SERVICE_NAME}.tls.certresolver=letsencrypt
+      - traefik.http.routers.${SERVICE_NAME}.service=${SERVICE_NAME}
+      - traefik.http.services.${SERVICE_NAME}.loadbalancer.server.port=8080
+      - traefik.http.routers.${SERVICE_NAME}-web.rule=Host(`${SERVICE_DOMAIN}`)
+      - traefik.http.routers.${SERVICE_NAME}-web.entrypoints=web
+      - traefik.http.routers.${SERVICE_NAME}-web.service=${SERVICE_NAME}
+      - traefik.http.routers.${SERVICE_NAME}-web.middlewares=${SERVICE_NAME}-https
+      - traefik.http.middlewares.${SERVICE_NAME}-https.redirectscheme.scheme=https
+    networks: [dokploy-network, internal]
+
+  db:
+    image: postgres:17.6-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: c41
+      POSTGRES_DB: c41
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes: [db-data:/var/lib/postgresql/data]
+    deploy:
+      resources:
+        limits: { memory: "${DB_MEMORY_LIMIT:-1G}" }
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U c41 -d c41"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_interval: 1s
+      start_period: 20s
+    networks: [internal]
+
+volumes:
+  db-data:
+
+networks:
+  dokploy-network:
+    external: true
+  internal:

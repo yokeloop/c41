@@ -1,0 +1,130 @@
+//! The routes. Whatever needs a person takes `Visitor`, which no request without a visit can make.
+use crate::{config::{Config, Signup}, people::{self, Entry}, telegram};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, FromRequestParts, State},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header, request::Parts},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::{sync::Arc, time::{SystemTime, UNIX_EPOCH}};
+use subtle::ConstantTimeEq;
+use tower_http::{services::{ServeDir, ServeFile}, set_header::SetResponseHeaderLayer};
+use uuid::Uuid;
+
+const COOKIE: &str = "__Host-c41";
+
+#[derive(Clone)]
+pub struct App {
+    pub db: PgPool,
+    pub cfg: Arc<Config>,
+}
+
+pub struct Fail(StatusCode, &'static str);
+
+impl IntoResponse for Fail {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "error": self.1 }))).into_response()
+    }
+}
+
+impl From<sqlx::Error> for Fail {
+    fn from(e: sqlx::Error) -> Self {
+        tracing::error!("database: {e}");
+        Fail(StatusCode::INTERNAL_SERVER_ERROR, "Something broke on our side. Try again.")
+    }
+}
+
+fn cookie(h: &HeaderMap) -> Option<&str> {
+    h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|p| p.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+}
+
+fn set_cookie(key: &str, age: i64) -> [(HeaderName, String); 1] {
+    [(header::SET_COOKIE, format!("{COOKIE}={key}; Path=/; Max-Age={age}; Secure; HttpOnly; SameSite=Lax"))]
+}
+
+pub struct Visitor {
+    pub id: Uuid,
+    pub name: String,
+}
+
+impl FromRequestParts<App> for Visitor {
+    type Rejection = Fail;
+    async fn from_request_parts(p: &mut Parts, app: &App) -> Result<Self, Fail> {
+        let out = Fail(StatusCode::UNAUTHORIZED, "Sign in first.");
+        let Some(key) = cookie(&p.headers) else { return Err(out) };
+        people::visitor(&app.db, key).await?.map(|(id, name)| Visitor { id, name }).ok_or(out)
+    }
+}
+
+async fn healthz(State(app): State<App>) -> Result<&'static str, Fail> {
+    sqlx::query("select 1").execute(&app.db).await?;
+    Ok("ok")
+}
+
+#[derive(Deserialize)]
+struct Launch {
+    data: String,
+}
+
+async fn sign_in_telegram(State(app): State<App>, Json(l): Json<Launch>) -> Result<Response, Fail> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let u = telegram::launch_user(&l.data, &app.cfg.bot_token, now).ok_or(Fail(StatusCode::UNAUTHORIZED, "Telegram did not confirm this visit. Close c41 and open it again."))?;
+    match people::enter(&app.db, &app.cfg.signup, "telegram", &u.id.to_string(), &u.name()).await? {
+        Entry::In(id) => {
+            let key = people::open_visit(&app.db, id).await?;
+            Ok((set_cookie(&key, people::VISIT_DAYS as i64 * 86400), StatusCode::NO_CONTENT).into_response())
+        }
+        Entry::Closed => Err(Fail(StatusCode::FORBIDDEN, "c41 is not open to everybody yet.")),
+        Entry::Blocked => Err(Fail(StatusCode::FORBIDDEN, "This account is closed.")),
+    }
+}
+
+async fn sign_out(State(app): State<App>, h: HeaderMap) -> Result<Response, Fail> {
+    if let Some(k) = cookie(&h) {
+        people::close_visit(&app.db, k).await?;
+    }
+    Ok((set_cookie("", 0), StatusCode::NO_CONTENT).into_response())
+}
+
+async fn me(v: Visitor) -> Json<Value> {
+    Json(json!({ "id": v.id, "name": v.name }))
+}
+
+async fn webhook(State(app): State<App>, h: HeaderMap, Json(update): Json<Value>) -> Response {
+    let given = h.get("x-telegram-bot-api-secret-token").map(|v| v.as_bytes()).unwrap_or_default();
+    if !bool::from(given.ct_eq(app.cfg.webhook_secret.as_bytes())) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let who = format!("telegram:{}", update["message"]["from"]["id"]);
+    let allowed = match &app.cfg.signup {
+        Signup::Open => true,
+        Signup::Closed(list) => list.contains(&who),
+    };
+    match telegram::answer(&update, allowed, &app.cfg.public_url) {
+        Some(a) => Json(a).into_response(),
+        None => StatusCode::OK.into_response(),
+    }
+}
+
+pub fn router(app: App) -> Router {
+    let dir = &app.cfg.web_dir;
+    let page = ServeDir::new(dir).fallback(ServeFile::new(format!("{dir}/index.html")));
+    let fixed = |n: &'static str, v: &'static str| SetResponseHeaderLayer::if_not_present(HeaderName::from_static(n), HeaderValue::from_static(v));
+    Router::new()
+        .route("/healthz", get(healthz))
+        .route("/api/auth/telegram", post(sign_in_telegram))
+        .route("/api/auth/out", post(sign_out))
+        .route("/api/me", get(me))
+        .route("/api/{*rest}", axum::routing::any(|| async { Fail(StatusCode::NOT_FOUND, "There is nothing here.") }))
+        .route("/bot/webhook", post(webhook))
+        .layer(DefaultBodyLimit::max(256 << 10))
+        .fallback_service(page)
+        .layer(fixed("x-content-type-options", "nosniff"))
+        .layer(fixed("referrer-policy", "same-origin"))
+        .layer(fixed("content-security-policy", "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self' https://web.telegram.org"))
+        .with_state(app)
+}
