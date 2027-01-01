@@ -38,14 +38,17 @@
     return () => ((here = false), removeEventListener("online", online));
   });
 
-  const items = $derived(loading.items[id] ?? []);
-  const over = $derived(items.length > 0 && !active(id));
+  const all = $derived(loading.items[id] ?? []);
+  const items = $derived(all.filter((i) => i.state !== "skip"));
+  const skipped = $derived(all.filter((i) => i.state === "skip"));
+  const raw = $derived(skipped.every((i) => /\.(dng|raw|raf|arw|cr[23]|nef|orf|rw2)$/i.test(i.name)));
+  const over = $derived(all.length > 0 && !active(id));
   const done = $derived(items.filter((i) => i.state === "done").length);
   const bad = $derived(items.filter((i) => i.state === "bad"));
   const share = $derived(items.reduce((s, i) => s + i.sent, 0) / Math.max(1, items.reduce((s, i) => s + i.size, 0)));
   onLanded((r, p) => { if (r === id && roll && !roll.photos.some((x) => x.id === p.id)) roll.photos.push(frameOf(p)); });
   // all landed: the server's order, by the time they were taken
-  $effect(() => { if (over) settled().then(look).then(() => !bad.length && clear(id)); });
+  $effect(() => { if (over) settled().then(look).then(() => !bad.length && !skipped.length && clear(id)); });
 
   const photos = $derived(roll?.photos ?? []);
   const kept = $derived(photos.filter((p) => p.keep).length);
@@ -110,8 +113,9 @@
   {#if items.length && !over}
     <div class="load" role="status"><h1>Loading {Math.min(done + 1, items.length)} of {items.length}</h1><div class="bar"><div style:transform="scaleX({share})"></div></div><p>{loading.offline ? "No connection. Loading goes on by itself when it is back." : "Keep c41 open. You can already edit what has loaded. If it closes, loading goes on when you open it again."}</p></div>
   {/if}
+  {#if skipped.length}<p class="note" role="status"><b>{count(skipped.length, raw ? "RAW file" : "file")} left on your device</b><br />c41 takes JPEG only.{#if raw}{' '}A phone that shoots RAW usually keeps a JPEG of the same photo next to it: choose that one.{/if}{#if over && !bad.length} <br /><button class="link" onclick={() => clear(id)}>Close</button>{/if}</p>{/if}
   {#if bad.length}<div class="note" role="alert"><b>{count(bad.length, "file")} did not load</b>{#each bad as b (b.key)}<br />{b.name}: {b.error}{/each}{#if over} <br /><button class="link" onclick={() => clear(id)}>Close</button>{/if}</div>{/if}
-  {#if roll && !photos.length && !items.length}<p class="note">This roll is empty. Load photos with the plus above.</p>{/if}
+  {#if roll && !photos.length && !all.length}<p class="note">This roll is empty. Load photos with the plus above.</p>{/if}
   <div class="grid">
     {#each photos as p, k (p.id)}
       <a href="/r/{id}/{p.id}" onclick={link(`/r/${id}/${p.id}`)} aria-label="Frame {k + 1}{p.keep ? '' : ', left out'}"><span class={["cell", !p.keep && "out"]} data-id={p.id}><img src={src(p.id, "s", p.rev)} alt="" loading="lazy" /></span><span class="edge"><Num n={k + 1} />{#if !p.keep}left out{:else if roll?.version && changed.has(p.id)}<span class="warm">new</span>{:else if !isPlain(p.edit)}edited{/if}</span></a>

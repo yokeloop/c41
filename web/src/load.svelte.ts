@@ -5,8 +5,14 @@ import { call, pause, Refusal, type Photo } from "./api";
 import { all, drop, put, safe } from "./store";
 
 const PIECE = 2 << 20;
-export interface Item { key: string; name: string; size: number; sent: number; state: "wait" | "go" | "done" | "bad"; error: string; photo: Photo | null }
-interface Job { roll: string; file: File; item: Item }
+export interface Item { key: string; name: string; size: number; sent: number; state: "wait" | "go" | "done" | "bad" | "skip"; error: string; photo: Photo | null }
+interface Job { roll: string; file: File; item: Item; looked: Promise<void> }
+/** A gallery hands over RAW next to JPEG: what is not a JPEG stays on the phone and costs no traffic. */
+async function look(file: File, item: Item): Promise<void> {
+  const [a, b, c] = new Uint8Array(await file.slice(0, 3).arrayBuffer().catch(() => new ArrayBuffer(0)));
+  // a file that cannot be read says so when it is sent
+  if (a !== undefined && !(a === 0xff && b === 0xd8 && c === 0xff)) item.state = "skip";
+}
 
 export const loading = $state<{ items: Record<string, Item[]>; offline: boolean }>({ items: {}, offline: false });
 const queue: Job[] = [];
@@ -24,7 +30,7 @@ export function load(roll: string, files: Iterable<File>, kept = false): void {
     if (old >= 0) list.splice(old, 1);
     list.push({ key, name: file.name, size: file.size, sent: 0, state: "wait", error: "", photo: null });
     const item = list[list.length - 1];
-    queue.push({ roll, file, item });
+    queue.push({ roll, file, item, looked: look(file, item) });
     if (!kept) put("files", () => (item.state === "wait" || item.state === "go" ? { id: `${roll}|${key}`, roll, file } : null));
   }
   next();
@@ -59,7 +65,9 @@ function next(): void {
   shine();
 }
 
-async function send({ roll, file, item }: Job): Promise<void> {
+async function send({ roll, file, item, looked }: Job): Promise<void> {
+  await looked;
+  if (item.state === "skip") return;
   item.state = "go";
   let wait = 1000;
   for (;;) {
