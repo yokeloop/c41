@@ -1,4 +1,4 @@
-use c41::{app, config::Config, telegram};
+use c41::{app, config::Config, rolls, telegram};
 use sqlx::postgres::PgPoolOptions;
 use std::{sync::Arc, time::Duration};
 
@@ -19,9 +19,22 @@ async fn main() -> anyhow::Result<()> {
             }
         }
     });
+    for d in ["photos", "parts"] {
+        tokio::fs::create_dir_all(cfg.data_dir.join(d)).await?;
+    }
+    let site = app::App { db, cfg: cfg.clone(), hands: Arc::new(tokio::sync::Semaphore::new(2)) };
+    let s = site.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Err(e) = rolls::sweep(&s).await {
+                tracing::warn!("sweep: {e}");
+            }
+            tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+        }
+    });
     let l = tokio::net::TcpListener::bind(("0.0.0.0", cfg.port)).await?;
     tracing::info!("listening on {}", cfg.port);
-    axum::serve(l, app::router(app::App { db, cfg })).with_graceful_shutdown(async {
+    axum::serve(l, app::router(site)).with_graceful_shutdown(async {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("a signal handler");
         tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
     }).await?;

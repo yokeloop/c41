@@ -10,8 +10,17 @@ const tell = (name: string, data: object = {}) => proxy?.postEvent(name, JSON.st
 /** Black all over and the whole height; the signed data leaves the address. */
 export function settle(): void {
   if (!inTelegram) return;
+  document.documentElement.classList.add("tg");
   history.replaceState(null, "", location.pathname + location.search);
   tell("web_app_ready");
   tell("web_app_expand");
+  tell("web_app_setup_swipe_behavior", { allow_vertical_swipe: false });
   for (const part of ["header", "background", "bottom_bar"]) tell(`web_app_set_${part}_color`, { color: "#000000" });
+}
+/** Telegram's own Back: there while there is somewhere to go back to. */
+export const backButton = (on: boolean) => tell("web_app_setup_back_button", { is_visible: on });
+export function onBack(f: () => void): void {
+  if (!inTelegram) return;
+  const w = window as any;
+  w.Telegram = { ...w.Telegram, WebView: { ...w.Telegram?.WebView, receiveEvent: (name: string) => name === "back_button_pressed" && f() } };
 }

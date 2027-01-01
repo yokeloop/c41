@@ -19,6 +19,8 @@ pub struct Config {
     pub webhook_secret: String,
     pub signup: Signup,
     pub web_dir: String,
+    /// originals and their copies
+    pub data_dir: std::path::PathBuf,
     pub port: u16,
 }
 
@@ -49,6 +51,7 @@ impl Config {
             webhook_secret,
             signup: signup(&var("SIGNUP"), &var("SIGNUP_ALLOW"))?,
             web_dir: std::env::var("WEB_DIR").unwrap_or_else(|_| "../web/dist".into()),
+            data_dir: need("DATA_DIR")?.into(),
             port: std::env::var("PORT").ok().map(|p| p.parse()).transpose()?.unwrap_or(8080),
         })
     }

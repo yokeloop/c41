@@ -1,5 +1,5 @@
 //! The routes. Whatever needs a person takes `Visitor`, which no request without a visit can make.
-use crate::{config::{Config, Signup}, people::{self, Entry}, telegram};
+use crate::{config::{Config, Signup}, people::{self, Entry}, rolls, telegram};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, FromRequestParts, State},
@@ -21,9 +21,11 @@ const COOKIE: &str = "__Host-c41";
 pub struct App {
     pub db: PgPool,
     pub cfg: Arc<Config>,
+    /// how many large pictures are unpacked at once
+    pub hands: Arc<tokio::sync::Semaphore>,
 }
 
-pub struct Fail(StatusCode, &'static str);
+pub struct Fail(pub StatusCode, pub &'static str);
 
 impl IntoResponse for Fail {
     fn into_response(self) -> Response {
@@ -119,6 +121,7 @@ pub fn router(app: App) -> Router {
         .route("/api/auth/telegram", post(sign_in_telegram))
         .route("/api/auth/out", post(sign_out))
         .route("/api/me", get(me))
+        .merge(rolls::routes())
         .route("/api/{*rest}", axum::routing::any(|| async { Fail(StatusCode::NOT_FOUND, "There is nothing here.") }))
         .route("/bot/webhook", post(webhook))
         .layer(DefaultBodyLimit::max(256 << 10))

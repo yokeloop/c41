@@ -1,11 +1,16 @@
 <script lang="ts">
   import Mark from "./Mark.svelte";
+  import NewRoll from "./NewRoll.svelte";
+  import Roll from "./Roll.svelte";
+  import Rolls from "./Rolls.svelte";
+  import { route } from "./route.svelte";
   import { inTelegram, launchData } from "./telegram";
 
   type Me = { id: string; name: string };
   let me = $state<Me | null>(null);
   let waiting = $state(true);
   let error = $state("");
+  const path = $derived(route.path.split("/"));
 
   async function look(): Promise<boolean> {
     const r = await fetch("/api/me");
@@ -37,11 +42,9 @@
 </script>
 
 {#if me}
-  <header><span class="logo"><Mark /><b>c41</b></span><button class="out" onclick={leave}>Sign out</button></header>
-  <main class="rolls">
-    <h1>Rolls</h1>
-    <p>Hello, {me.name}. There are no rolls yet: loading photos is the next part to be built.</p>
-  </main>
+  {#if path[1] === "new"}<NewRoll />
+  {:else if path[1] === "r" && path[2]}{#key path[2]}<Roll id={path[2]} photo={path[3] ?? ""} />{/key}
+  {:else}<Rolls {leave} />{/if}
 {:else if !waiting}
   <main class="door">
     <div class="say">
@@ -58,10 +61,7 @@
 {/if}
 
 <style>
-  header { display: flex; align-items: center; justify-content: space-between; height: 60px; padding: 0 16px; }
-  .logo { display: flex; align-items: center; gap: 8px; } .logo b { font: 700 22px/1 var(--mono); }
-  .out { min-height: 48px; border: 0; background: none; color: var(--dim); }
-  .rolls { padding: 8px 16px; max-width: 640px; } .rolls h1 { font-size: 30px; padding-bottom: 12px; } p { color: var(--dim); }
+  p { color: var(--dim); }
   .door { min-height: 100dvh; max-width: 480px; margin: 0 auto; padding: 24px 24px calc(28px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; }
   .say { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 20px; } .say h1 { font-size: 34px; } .say p { font-size: 17px; }
   .do { display: flex; flex-direction: column; gap: 12px; } .error { color: var(--fg); }
