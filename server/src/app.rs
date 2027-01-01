@@ -178,6 +178,8 @@ async fn farewell(State(app): State<App>, v: Visitor) -> Result<Response, Fail> 
 pub fn router(app: App) -> Router {
     let dir = &app.cfg.web_dir;
     let page = ServeDir::new(dir).fallback(ServeFile::new(format!("{dir}/index.html")));
+    // a file of the build carries its own mark in its name and never changes
+    let built = Router::new().fallback_service(ServeDir::new(format!("{dir}/assets"))).layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, |r: &axum::http::Response<axum::body::Body>| Some(HeaderValue::from_static(if r.status().is_success() { "public, max-age=31536000, immutable" } else { "no-store" }))));
     let fixed = |n: &'static str, v: &'static str| SetResponseHeaderLayer::if_not_present(HeaderName::from_static(n), HeaderValue::from_static(v));
     Router::new()
         // the installed app catches this itself; a phone that lost its part of c41 is led on
@@ -194,7 +196,10 @@ pub fn router(app: App) -> Router {
         .route("/api/{*rest}", axum::routing::any(|| async { Fail(StatusCode::NOT_FOUND, "There is nothing here.") }))
         .route("/bot/webhook", post(webhook))
         .layer(DefaultBodyLimit::max(256 << 10))
+        .nest("/assets", built)
         .fallback_service(page)
+        // whatever says nothing itself, the page first of all, is asked for anew
+        .layer(fixed("cache-control", "no-cache"))
         .layer(fixed("x-content-type-options", "nosniff"))
         .layer(fixed("referrer-policy", "same-origin"))
         .layer(fixed("content-security-policy", "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self' https://web.telegram.org"))

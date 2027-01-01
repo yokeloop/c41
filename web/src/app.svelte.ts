@@ -20,16 +20,41 @@ export async function install(): Promise<void> {
 }
 export const notNow = () => ((app.later = true), safely(() => localStorage.setItem("later", "1")));
 
-/** A newer c41 is taken on the way to another screen, never under the hand. */
+/**
+ * A newer c41 is taken at once while nobody has touched this one since it was opened or came back,
+ * and otherwise on the way to another screen: never under the hand.
+ */
 export function begin(): void {
-  // inside Telegram pages are short visits with keys of their own
-  if (launchData || !("serviceWorker" in navigator) || import.meta.env.DEV) return;
-  let had = !!navigator.serviceWorker.controller, newer = false;
-  navigator.serviceWorker.addEventListener("controllerchange", () => (had ? (newer = true) : (had = true)));
+  if (import.meta.env.DEV) return;
+  let newer = false, touched = false;
   renewal.due = () => newer && !saves.waiting && !active();
-  navigator.serviceWorker.register("/sw.js").then((r) => {
-    document.addEventListener("visibilitychange", () => !document.hidden && r.update().catch(() => {}));
-  }).catch(() => {});
+  const found = () => {
+    newer = true;
+    if (!touched && !document.hidden && renewal.due()) location.reload();
+  };
+  for (const e of ["pointerdown", "keydown"]) addEventListener(e, () => (touched = true), { capture: true, passive: true });
+
+  let look: () => Promise<unknown>;
+  if (launchData || !("serviceWorker" in navigator)) {
+    // no worker inside Telegram: the page asks the server which one is the newest
+    const mine = document.querySelector<HTMLScriptElement>("script[src]")?.getAttribute("src");
+    look = async () => {
+      const now = (await (await fetch("/", { cache: "no-store" })).text()).match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
+      // once for each: a browser that gives the old page again is not asked in circles
+      if (!now || !mine || now === mine || safely(() => sessionStorage.getItem("took")) === now) return;
+      renewal.due = () => newer && !saves.waiting && !active() && (safely(() => sessionStorage.setItem("took", now)), true);
+      found();
+    };
+  } else {
+    let had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", () => (had ? found() : (had = true)));
+    const r = navigator.serviceWorker.register("/sw.js");
+    look = async () => (await r).update();
+  }
+  const again = () => void look().catch(() => {});
+  if (launchData) again();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { touched = false; again(); } });
+  setInterval(() => !document.hidden && again(), 300_000);
 }
 
 const link = () => (navigator as any).connection as { saveData?: boolean; type?: string } | undefined;

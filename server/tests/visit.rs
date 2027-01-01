@@ -14,6 +14,10 @@ async fn people_come_in_and_go_out() {
     assert_eq!(with(&closed, "GET", "/api/me", "").await.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(with(&closed, "GET", "/api/me", "__Host-c41=made-up").await.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(with(&closed, "GET", "/api/none", "").await.status(), StatusCode::NOT_FOUND);
+    // the page is never taken from a browser's memory, and a file that is not there is not remembered
+    assert_eq!(with(&closed, "GET", "/mark.svg", "").await.headers()[header::CACHE_CONTROL], "no-cache");
+    let gone = with(&closed, "GET", "/assets/index-old.js", "").await;
+    assert_eq!((gone.status(), &gone.headers()[header::CACHE_CONTROL]), (StatusCode::NOT_FOUND, &header::HeaderValue::from_static("no-store")));
 
     // somebody not on the list leaves no trace
     assert_eq!(sign_in(&closed, 8).await.status(), StatusCode::FORBIDDEN);
