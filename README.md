@@ -16,3 +16,7 @@ cd web && pnpm install && pnpm check && pnpm build
 ```
 
 Sign-up is closed unless `SIGNUP=open`; `SIGNUP_ALLOW` lists who may make an account while it is closed.
+
+## Licence
+
+The code is free software under the [GNU Affero General Public License, version 3](LICENSE): take it, change it, run it; whoever runs a changed c41 as a site opens the changes too. Film tables, when they come, keep the licences of their authors in folders of their own.

@@ -1,6 +1,7 @@
 {
   "name": "c41-web",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": { "dev": "vite", "check": "svelte-check --threshold warning", "build": "vite build" },
   "devDependencies": {
